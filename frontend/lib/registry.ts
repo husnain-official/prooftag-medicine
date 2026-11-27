@@ -196,6 +196,78 @@ export async function isManufacturerApproved(address: string): Promise<boolean> 
   return Boolean(await contract.isApprovedManufacturer(address));
 }
 
+/** Fetches the contract's admin address via the read-only Fuji RPC provider. */
+export async function getContractAdmin(): Promise<string> {
+  const contract = getReadOnlyContract();
+  return String(await contract.admin());
+}
+
+export interface DecodedProductMetadata {
+  drugName?: string;
+  strength?: string;
+  batch?: string;
+  expiry?: string;
+  image?: string;
+  version?: string;
+  rawFallback?: string;
+}
+
+/** Decodes data:application/json URIs, raw JSON strings, or falls back to raw URI/text. */
+export function parseMetadataURI(uri: string): DecodedProductMetadata {
+  const trimmed = uri.trim();
+  if (!trimmed) return {};
+
+  let jsonText: string | null = null;
+
+  if (trimmed.startsWith("data:application/json")) {
+    const commaIdx = trimmed.indexOf(",");
+    if (commaIdx !== -1) {
+      const header = trimmed.slice(0, commaIdx).toLowerCase();
+      const body = trimmed.slice(commaIdx + 1);
+      try {
+        jsonText = header.includes(";base64")
+          ? atob(body)
+          : decodeURIComponent(body);
+      } catch {
+        jsonText = null;
+      }
+    }
+  } else if (trimmed.startsWith("{")) {
+    jsonText = trimmed;
+  }
+
+  if (jsonText) {
+    try {
+      const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+      return {
+        version: typeof parsed.version === "string" ? parsed.version : undefined,
+        drugName: typeof parsed.drugName === "string" ? parsed.drugName : undefined,
+        strength: typeof parsed.strength === "string" ? parsed.strength : undefined,
+        batch: typeof parsed.batch === "string" ? parsed.batch : undefined,
+        expiry: typeof parsed.expiry === "string" ? parsed.expiry : undefined,
+        image: typeof parsed.image === "string" ? parsed.image : undefined,
+      };
+    } catch {
+      return { rawFallback: trimmed };
+    }
+  }
+
+  return { rawFallback: trimmed };
+}
+
+/** Formats an on-chain Unix seconds timestamp into a human-readable local date string. */
+export function formatRegistryTimestamp(unixSeconds: number): string {
+  if (!unixSeconds) return "—";
+  return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
 interface EthersErrorLike {
   code?: string | number;
   reason?: string;
@@ -236,6 +308,9 @@ export function decodeContractError(err: unknown): string {
   }
   if (lower.includes("caller is not admin")) {
     return "Unauthorized wallet: only the contract admin wallet can perform this action.";
+  }
+  if (lower.includes("zero address")) {
+    return "Invalid address: the zero address (0x000...000) cannot be approved.";
   }
   if (lower.includes("empty productid")) {
     return "Product ID cannot be empty.";
