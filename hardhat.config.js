@@ -1,7 +1,9 @@
 require("@nomicfoundation/hardhat-toolbox");
 require("dotenv").config();
 
-const PRIVATE_KEY = process.env.PRIVATE_KEY || "0x0000000000000000000000000000000000000000000000000000000000000001";
+const FUJI_RPC_URL =
+  process.env.FUJI_RPC_URL || "https://api.avax-test.network/ext/bc/C/rpc";
+const PRIVATE_KEY = process.env.PRIVATE_KEY;
 
 /** @type import('hardhat/config').HardhatUserConfig */
 module.exports = {
@@ -14,9 +16,9 @@ module.exports = {
   networks: {
     hardhat: {},
     fuji: {
-      url: "https://api.avax-test.network/ext/bc/C/rpc",
+      url: FUJI_RPC_URL,
       chainId: 43113,
-      accounts: [PRIVATE_KEY],
+      accounts: PRIVATE_KEY ? [PRIVATE_KEY] : [],
     },
   },
   paths: {
