@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { getAddress, isAddress } from "ethers";
+import { WalletGuardBanner } from "@/components/WalletGuardBanner";
 import {
   decodeContractError,
   DecodedProductMetadata,
@@ -20,12 +21,8 @@ import {
   RegistryStatus,
   RiskStatus,
 } from "@/lib/registry";
-import {
-  connectWallet,
-  FUJI_EXPLORER_URL,
-  getAuthorizedAccount,
-  shortenAddress,
-} from "@/lib/wallet";
+import { useFujiWallet } from "@/lib/useFujiWallet";
+import { FUJI_EXPLORER_URL, shortenAddress } from "@/lib/wallet";
 
 type LookupState =
   | { status: "idle" }
@@ -57,11 +54,9 @@ type ActionTxState =
     };
 
 export default function AdminPage() {
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [contractAdmin, setContractAdmin] = useState<string | null>(null);
   const [checkingAdmin, setCheckingAdmin] = useState(true);
-  const [connecting, setConnecting] = useState(false);
-  const [walletError, setWalletError] = useState<string | null>(null);
+  const [adminReadError, setAdminReadError] = useState<string | null>(null);
 
   // Product lookup + status management state
   const [productIdInput, setProductIdInput] = useState("");
@@ -87,66 +82,53 @@ export default function AdminPage() {
   } | null>(null);
   const [mfgTx, setMfgTx] = useState<ActionTxState>({ status: "idle" });
 
-  const loadAdminState = useCallback(async () => {
+  const handleAccountChange = useCallback(() => {
+    setStatusTx({ status: "idle" });
+    setMfgTx({ status: "idle" });
+  }, []);
+
+  const {
+    walletInstalled,
+    walletAddress,
+    chainId,
+    isWrongNetwork,
+    connecting,
+    switching,
+    walletError,
+    connect,
+    switchToFuji,
+  } = useFujiWallet({ onAccountChange: handleAccountChange });
+
+  const loadContractAdmin = useCallback(async () => {
     setCheckingAdmin(true);
-    setWalletError(null);
+    setAdminReadError(null);
     try {
-      const [onChainAdmin, authorized] = await Promise.all([
-        getContractAdmin(),
-        getAuthorizedAccount(),
-      ]);
+      const onChainAdmin = await getContractAdmin();
       setContractAdmin(onChainAdmin);
-      setWalletAddress(authorized);
     } catch (err) {
-      setWalletError(
-        err instanceof Error
-          ? `Failed to read contract admin from Fuji: ${err.message}`
-          : "Failed to read contract admin from Fuji."
-      );
+      setAdminReadError(decodeContractError(err));
     } finally {
       setCheckingAdmin(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadAdminState();
-
-    if (typeof window === "undefined" || !window.ethereum?.on) return;
-
-    const handleAccountsChanged = (accounts: unknown) => {
-      const list = Array.isArray(accounts) ? (accounts as string[]) : [];
-      setWalletAddress(list.length > 0 ? list[0] : null);
-      setStatusTx({ status: "idle" });
-      setMfgTx({ status: "idle" });
-    };
-
-    window.ethereum.on("accountsChanged", handleAccountsChanged);
-    return () => {
-      window.ethereum?.removeListener?.("accountsChanged", handleAccountsChanged);
-    };
-  }, [loadAdminState]);
+    void loadContractAdmin();
+  }, [loadContractAdmin]);
 
   async function handleConnectWallet() {
-    setWalletError(null);
-    setConnecting(true);
-    try {
-      const conn = await connectWallet();
-      setWalletAddress(conn.address);
-      if (!contractAdmin) {
-        const onChainAdmin = await getContractAdmin();
-        setContractAdmin(onChainAdmin);
-      }
-    } catch (err) {
-      setWalletError(decodeContractError(err));
-    } finally {
-      setConnecting(false);
+    await connect();
+    if (!contractAdmin) {
+      void loadContractAdmin();
     }
   }
 
-  const isAdmin =
+  const isAdminWallet =
     Boolean(walletAddress) &&
     Boolean(contractAdmin) &&
     walletAddress!.toLowerCase() === contractAdmin!.toLowerCase();
+
+  const isAdmin = isAdminWallet && !isWrongNetwork;
 
   // ── Product Lookup & Status Updates ────────────────────────────────────────
 
@@ -345,14 +327,16 @@ export default function AdminPage() {
           <button
             type="button"
             onClick={handleConnectWallet}
-            disabled={connecting}
-            className="shrink-0 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
+            disabled={connecting || walletInstalled === false}
+            className="shrink-0 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {connecting
-              ? "Connecting to Fuji..."
-              : walletAddress
-                ? `Connected: ${shortenAddress(walletAddress)}`
-                : "Connect Admin Wallet"}
+            {walletInstalled === false
+              ? "MetaMask Not Detected"
+              : connecting
+                ? "Connecting to Fuji..."
+                : walletAddress
+                  ? `Connected: ${shortenAddress(walletAddress)}`
+                  : "Connect Admin Wallet"}
           </button>
         </div>
 
@@ -380,26 +364,29 @@ export default function AdminPage() {
               {!checkingAdmin && walletAddress && (
                 <span
                   className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                    isAdmin
+                    isAdminWallet
                       ? "border-emerald-200 bg-emerald-100 text-emerald-800"
                       : "border-red-200 bg-red-100 text-red-800"
                   }`}
                 >
-                  {isAdmin ? "Admin Verified" : "Not Admin"}
+                  {isAdminWallet ? "Admin Verified" : "Not Admin"}
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {walletError && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {walletError}
-          </div>
-        )}
+        <WalletGuardBanner
+          walletInstalled={walletInstalled}
+          isWrongNetwork={isWrongNetwork}
+          chainId={chainId}
+          switching={switching}
+          onSwitchToFuji={() => void switchToFuji()}
+          walletError={walletError || adminReadError}
+        />
 
         {/* Admin Only Banner when not connected as admin */}
-        {!checkingAdmin && !isAdmin && (
+        {!checkingAdmin && !isAdminWallet && (
           <div
             role="alert"
             className="mt-4 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"

@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PRODUCT_REGISTRY_ADDRESS } from "@/lib/contract";
 import {
+  decodeContractError,
   DecodedProductMetadata,
   fetchProduct,
   formatRegistryTimestamp,
@@ -105,6 +106,18 @@ export function VerifyClient() {
 
     setInputId(cleanId);
     setImageLoadFailed(false);
+
+    // Guard against malformed ?id= query parameters (control chars or excessive length).
+    if (/[\u0000-\u001F\u007F]/.test(cleanId) || cleanId.length > 256) {
+      setLookup({
+        status: "error",
+        queryId: cleanId.slice(0, 64),
+        message:
+          "Invalid Product ID format. Ensure the ID contains no control characters and is 256 characters or fewer.",
+      });
+      return;
+    }
+
     setLookup({ status: "loading", queryId: cleanId });
 
     try {
@@ -124,10 +137,7 @@ export function VerifyClient() {
       setLookup({
         status: "error",
         queryId: cleanId,
-        message:
-          err instanceof Error
-            ? `Unable to query Avalanche Fuji RPC: ${err.message}`
-            : "Unable to query Avalanche Fuji RPC. Please check your connection and try again.",
+        message: decodeContractError(err),
       });
     }
   }, []);

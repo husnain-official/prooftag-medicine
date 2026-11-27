@@ -40,11 +40,11 @@ export interface WalletConnection {
 }
 
 interface RpcErrorLike {
-  code?: number;
+  code?: number | string;
   message?: string;
   data?: {
     originalError?: {
-      code?: number;
+      code?: number | string;
     };
   };
 }
@@ -61,25 +61,70 @@ function isMissingChainError(err: unknown): boolean {
   );
 }
 
+function isUserRejection(err: unknown): boolean {
+  const rpcErr = err as RpcErrorLike | undefined;
+  if (!rpcErr) return false;
+  if (
+    rpcErr.code === 4001 ||
+    rpcErr.code === "ACTION_REJECTED" ||
+    rpcErr.data?.originalError?.code === 4001
+  ) {
+    return true;
+  }
+  const msg = typeof rpcErr.message === "string" ? rpcErr.message.toLowerCase() : "";
+  return msg.includes("user rejected") || msg.includes("user denied");
+}
+
+/** Returns true in browsers where an injected EIP-1193 wallet (MetaMask/Core) exists. */
+export function hasInjectedWallet(): boolean {
+  return typeof window !== "undefined" && Boolean(window.ethereum);
+}
+
+/** Parses hex ("0xa86a") or numeric chain ID values returned by EIP-1193 providers. */
+export function parseChainId(rawChainId: unknown): number | null {
+  if (typeof rawChainId === "number" && Number.isFinite(rawChainId)) {
+    return rawChainId;
+  }
+  if (typeof rawChainId === "string" && rawChainId.trim()) {
+    const trimmed = rawChainId.trim();
+    const parsed = trimmed.startsWith("0x")
+      ? parseInt(trimmed, 16)
+      : Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 /** Returns the injected EIP-1193 wallet provider (MetaMask / Core) or throws. */
 export function getEthereumProvider(): EthereumProvider {
   if (typeof window === "undefined" || !window.ethereum) {
     throw new Error(
-      "No EVM wallet detected. Please install MetaMask or Core wallet to continue."
+      "MetaMask not detected. Install MetaMask or Core wallet to connect on Avalanche Fuji."
     );
   }
   return window.ethereum;
+}
+
+/** Reads the wallet's current chain ID without prompting the user. */
+export async function getCurrentChainId(): Promise<number | null> {
+  if (!hasInjectedWallet()) return null;
+  try {
+    const chainHex = await window.ethereum!.request({ method: "eth_chainId" });
+    return parseChainId(chainHex);
+  } catch {
+    return null;
+  }
 }
 
 /** Forces the connected wallet onto Avalanche Fuji (chain 43113), adding it if missing. */
 export async function ensureFujiNetwork(
   ethereum: EthereumProvider = getEthereumProvider()
 ): Promise<void> {
-  const currentChainHex = (await ethereum.request({
-    method: "eth_chainId",
-  })) as string;
+  const currentChain = parseChainId(
+    await ethereum.request({ method: "eth_chainId" })
+  );
 
-  if (parseInt(currentChainHex, 16) === FUJI_CHAIN_ID) {
+  if (currentChain === FUJI_CHAIN_ID) {
     return;
   }
 
@@ -89,33 +134,65 @@ export async function ensureFujiNetwork(
       params: [{ chainId: FUJI_CHAIN_ID_HEX }],
     });
   } catch (err) {
-    if (!isMissingChainError(err)) {
-      throw err;
+    if (isUserRejection(err)) {
+      throw new Error(
+        "Network switch was rejected. Switch your wallet to Avalanche Fuji (Chain ID 43113) to continue."
+      );
     }
 
-    await ethereum.request({
-      method: "wallet_addEthereumChain",
-      params: [FUJI_NETWORK_PARAMS],
-    });
+    if (!isMissingChainError(err)) {
+      throw new Error(
+        "Unable to switch network automatically. Please switch your wallet to Avalanche Fuji (Chain ID 43113)."
+      );
+    }
 
-    const updatedChainHex = (await ethereum.request({
-      method: "eth_chainId",
-    })) as string;
-
-    if (parseInt(updatedChainHex, 16) !== FUJI_CHAIN_ID) {
+    try {
       await ethereum.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: FUJI_CHAIN_ID_HEX }],
+        method: "wallet_addEthereumChain",
+        params: [FUJI_NETWORK_PARAMS],
       });
+    } catch (addErr) {
+      if (isUserRejection(addErr)) {
+        throw new Error(
+          "Adding Avalanche Fuji network was rejected. Please add or switch to Avalanche Fuji (Chain ID 43113) in your wallet."
+        );
+      }
+      throw new Error(
+        "Failed to add Avalanche Fuji network to your wallet. Please add Chain ID 43113 manually."
+      );
     }
   }
+
+  const verifiedChain = parseChainId(
+    await ethereum.request({ method: "eth_chainId" })
+  );
+  if (verifiedChain !== FUJI_CHAIN_ID) {
+    throw new Error(
+      "Wallet is not on Avalanche Fuji (Chain ID 43113). Please switch to Fuji to continue."
+    );
+  }
+}
+
+/** Explicit helper for "Switch to Fuji" UI actions. */
+export async function switchToFujiNetwork(): Promise<number> {
+  const ethereum = getEthereumProvider();
+  await ensureFujiNetwork(ethereum);
+  return FUJI_CHAIN_ID;
 }
 
 /** Connects MetaMask/Core, switches to Avalanche Fuji, and returns provider, signer, and address. */
 export async function connectWallet(): Promise<WalletConnection> {
   const ethereum = getEthereumProvider();
 
-  await ethereum.request({ method: "eth_requestAccounts" });
+  try {
+    await ethereum.request({ method: "eth_requestAccounts" });
+  } catch (err) {
+    if (isUserRejection(err)) {
+      throw new Error("Wallet connection request was rejected in MetaMask.");
+    }
+    throw err;
+  }
+
   await ensureFujiNetwork(ethereum);
 
   const provider = new BrowserProvider(ethereum);

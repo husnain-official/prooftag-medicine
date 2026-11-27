@@ -3,10 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { FUJI_CHAIN_ID } from "@/lib/contract";
+import { decodeContractError } from "@/lib/registry";
 import {
   connectWallet,
   getAuthorizedAccount,
+  getCurrentChainId,
+  hasInjectedWallet,
+  parseChainId,
   shortenAddress,
+  switchToFujiNetwork,
 } from "@/lib/wallet";
 
 const NAV_ITEMS = [
@@ -20,7 +26,9 @@ export function Header() {
   const isWalletRoute =
     pathname.startsWith("/manufacturer") || pathname.startsWith("/admin");
 
+  const [walletInstalled, setWalletInstalled] = useState<boolean | null>(null);
   const [account, setAccount] = useState<string | null>(null);
+  const [chainId, setChainId] = useState<number | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,22 +38,41 @@ export function Header() {
       return;
     }
 
-    getAuthorizedAccount()
-      .then((addr) => setAccount(addr))
+    const installed = hasInjectedWallet();
+    setWalletInstalled(installed);
+    if (!installed) return;
+
+    Promise.all([getAuthorizedAccount(), getCurrentChainId()])
+      .then(([addr, currentChain]) => {
+        setAccount(addr);
+        setChainId(currentChain);
+      })
       .catch(() => {});
 
-    if (typeof window === "undefined" || !window.ethereum?.on) return;
+    const ethereum = window.ethereum;
+    if (!ethereum?.on) return;
 
     const handleAccountsChanged = (accounts: unknown) => {
       const list = Array.isArray(accounts) ? (accounts as string[]) : [];
       setAccount(list.length > 0 ? list[0] : null);
+      setError(null);
     };
 
-    window.ethereum.on("accountsChanged", handleAccountsChanged);
+    const handleChainChanged = (rawChainId: unknown) => {
+      setChainId(parseChainId(rawChainId));
+      setError(null);
+    };
+
+    ethereum.on("accountsChanged", handleAccountsChanged);
+    ethereum.on("chainChanged", handleChainChanged);
     return () => {
-      window.ethereum?.removeListener?.("accountsChanged", handleAccountsChanged);
+      ethereum.removeListener?.("accountsChanged", handleAccountsChanged);
+      ethereum.removeListener?.("chainChanged", handleChainChanged);
     };
   }, [isWalletRoute]);
+
+  const isWrongNetwork =
+    Boolean(account) && chainId !== null && chainId !== FUJI_CHAIN_ID;
 
   async function handleConnect() {
     setError(null);
@@ -53,8 +80,22 @@ export function Header() {
     try {
       const conn = await connectWallet();
       setAccount(conn.address);
+      setChainId(conn.chainId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to connect wallet");
+      setError(decodeContractError(err));
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function handleSwitchToFuji() {
+    setError(null);
+    setConnecting(true);
+    try {
+      const targetChain = await switchToFujiNetwork();
+      setChainId(targetChain);
+    } catch (err) {
+      setError(decodeContractError(err));
     } finally {
       setConnecting(false);
     }
@@ -103,18 +144,32 @@ export function Header() {
             Fuji · 43113
           </span>
           {isWalletRoute && (
-            <button
-              type="button"
-              onClick={handleConnect}
-              disabled={connecting}
-              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
-            >
-              {connecting
-                ? "Connecting..."
-                : account
-                  ? shortenAddress(account)
-                  : "Connect Wallet"}
-            </button>
+            <>
+              {isWrongNetwork && (
+                <button
+                  type="button"
+                  onClick={handleSwitchToFuji}
+                  disabled={connecting}
+                  className="rounded-lg border border-amber-300 bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200 disabled:opacity-60"
+                >
+                  Switch to Fuji
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleConnect}
+                disabled={connecting || walletInstalled === false}
+                className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
+              >
+                {walletInstalled === false
+                  ? "No Wallet"
+                  : connecting
+                    ? "Connecting..."
+                    : account
+                      ? shortenAddress(account)
+                      : "Connect Wallet"}
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -1,19 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
+import { WalletGuardBanner } from "@/components/WalletGuardBanner";
 import {
   decodeContractError,
   getWriteContract,
   isManufacturerApproved,
 } from "@/lib/registry";
-import {
-  connectWallet,
-  FUJI_EXPLORER_URL,
-  getAuthorizedAccount,
-  shortenAddress,
-} from "@/lib/wallet";
+import { useFujiWallet } from "@/lib/useFujiWallet";
+import { FUJI_EXPLORER_URL, shortenAddress } from "@/lib/wallet";
 
 type TxState =
   | { status: "idle" }
@@ -29,11 +26,40 @@ type TxState =
   | { status: "error"; message: string; txHash?: string };
 
 export default function ManufacturerPage() {
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(false);
   const [isApproved, setIsApproved] = useState<boolean | null>(null);
-  const [walletError, setWalletError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const verifyApproval = useCallback(async (address: string | null) => {
+    if (!address) {
+      setIsApproved(null);
+      setAuthError(null);
+      return;
+    }
+    setCheckingAuth(true);
+    setAuthError(null);
+    try {
+      const approved = await isManufacturerApproved(address);
+      setIsApproved(approved);
+    } catch (err) {
+      setIsApproved(null);
+      setAuthError(decodeContractError(err));
+    } finally {
+      setCheckingAuth(false);
+    }
+  }, []);
+
+  const {
+    walletInstalled,
+    walletAddress,
+    chainId,
+    isWrongNetwork,
+    connecting,
+    switching,
+    walletError,
+    connect,
+    switchToFuji,
+  } = useFujiWallet({ onAccountChange: verifyApproval });
 
   // Form fields (Section 4A)
   const [productId, setProductId] = useState("");
@@ -47,63 +73,8 @@ export default function ManufacturerPage() {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const qrContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const verifyApproval = useCallback(async (address: string | null) => {
-    if (!address) {
-      setIsApproved(null);
-      return;
-    }
-    setCheckingAuth(true);
-    setWalletError(null);
-    try {
-      const approved = await isManufacturerApproved(address);
-      setIsApproved(approved);
-    } catch (err) {
-      setIsApproved(null);
-      setWalletError(
-        err instanceof Error
-          ? `Could not check manufacturer approval on Fuji: ${err.message}`
-          : "Could not check manufacturer approval on Fuji."
-      );
-    } finally {
-      setCheckingAuth(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    getAuthorizedAccount()
-      .then((addr) => {
-        setWalletAddress(addr);
-        return verifyApproval(addr);
-      })
-      .catch(() => {});
-
-    if (typeof window === "undefined" || !window.ethereum?.on) return;
-
-    const handleAccountsChanged = (accounts: unknown) => {
-      const list = Array.isArray(accounts) ? (accounts as string[]) : [];
-      const nextAddr = list.length > 0 ? list[0] : null;
-      setWalletAddress(nextAddr);
-      void verifyApproval(nextAddr);
-    };
-
-    window.ethereum.on("accountsChanged", handleAccountsChanged);
-    return () => {
-      window.ethereum?.removeListener?.("accountsChanged", handleAccountsChanged);
-    };
-  }, [verifyApproval]);
-
   async function handleConnectWallet() {
-    setWalletError(null);
-    setConnecting(true);
-    try {
-      const conn = await connectWallet();
-      setWalletAddress(conn.address);
-      await verifyApproval(conn.address);
-    } catch (err) {
-      setWalletError(decodeContractError(err));
-    } finally {
-      setConnecting(false);
-    }
+    await connect();
   }
 
   function buildVerifyUrl(id: string): string {
@@ -208,7 +179,8 @@ export default function ManufacturerPage() {
   }
 
   const isBusy = txState.status === "signing" || txState.status === "mining";
-  const formDisabled = !walletAddress || !isApproved || checkingAuth || isBusy;
+  const formDisabled =
+    !walletAddress || isWrongNetwork || !isApproved || checkingAuth || isBusy;
 
   return (
     <div className="space-y-6">
@@ -228,14 +200,16 @@ export default function ManufacturerPage() {
           <button
             type="button"
             onClick={handleConnectWallet}
-            disabled={connecting}
-            className="shrink-0 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
+            disabled={connecting || walletInstalled === false}
+            className="shrink-0 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {connecting
-              ? "Connecting to Fuji..."
-              : walletAddress
-                ? `Connected: ${shortenAddress(walletAddress)}`
-                : "Connect MetaMask (Fuji)"}
+            {walletInstalled === false
+              ? "MetaMask Not Detected"
+              : connecting
+                ? "Connecting to Fuji..."
+                : walletAddress
+                  ? `Connected: ${shortenAddress(walletAddress)}`
+                  : "Connect MetaMask (Fuji)"}
           </button>
         </div>
 
@@ -276,11 +250,14 @@ export default function ManufacturerPage() {
           </div>
         )}
 
-        {walletError && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {walletError}
-          </div>
-        )}
+        <WalletGuardBanner
+          walletInstalled={walletInstalled}
+          isWrongNetwork={isWrongNetwork}
+          chainId={chainId}
+          switching={switching}
+          onSwitchToFuji={() => void switchToFuji()}
+          walletError={walletError || authError}
+        />
 
         {/* Not Authorized Banner */}
         {walletAddress && !checkingAuth && isApproved === false && (
@@ -300,7 +277,7 @@ export default function ManufacturerPage() {
           </div>
         )}
 
-        {!walletAddress && (
+        {walletInstalled !== false && !walletAddress && (
           <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Connect an approved manufacturer wallet on Avalanche Fuji to enable
             product registration.

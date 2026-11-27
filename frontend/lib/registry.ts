@@ -1,4 +1,10 @@
-import { Contract, InterfaceAbi, JsonRpcProvider, Signer } from "ethers";
+import {
+  Contract,
+  FetchRequest,
+  InterfaceAbi,
+  JsonRpcProvider,
+  Signer,
+} from "ethers";
 import {
   FUJI_CHAIN_ID,
   PRODUCT_REGISTRY_ABI,
@@ -113,12 +119,16 @@ export interface ProductRecord {
 
 const CONTRACT_ABI = PRODUCT_REGISTRY_ABI as unknown as InterfaceAbi;
 
+const READ_ONLY_RPC_TIMEOUT_MS = 12_000;
+
 let readOnlyProvider: JsonRpcProvider | null = null;
 
-/** Shared read-only Avalanche Fuji JSON-RPC provider (works without any wallet). */
+/** Shared read-only Avalanche Fuji JSON-RPC provider with a 12s timeout (works without any wallet). */
 export function getReadOnlyProvider(): JsonRpcProvider {
   if (!readOnlyProvider) {
-    readOnlyProvider = new JsonRpcProvider(FUJI_RPC_URL, FUJI_CHAIN_ID, {
+    const req = new FetchRequest(FUJI_RPC_URL);
+    req.timeout = READ_ONLY_RPC_TIMEOUT_MS;
+    readOnlyProvider = new JsonRpcProvider(req, FUJI_CHAIN_ID, {
       staticNetwork: true,
     });
   }
@@ -281,10 +291,32 @@ interface EthersErrorLike {
   };
 }
 
-/** Maps ethers v6 / ProductRegistry revert errors into user-friendly messages. */
+function sanitizeFallbackMessage(raw: string): string {
+  // Strip ethers v6 verbose "(action=..., data=..., version=...)" diagnostic tail
+  const trimmed = raw.split(/\s*\((?:action|argument|code|data|info|transaction|version)=/i)[0].trim();
+  if (!trimmed || trimmed.includes("0x") && trimmed.length > 140) {
+    return "Request failed due to a network or contract error. Please try again.";
+  }
+  return trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed;
+}
+
+/** Maps ethers v6, RPC timeout, wallet, and ProductRegistry revert errors into friendly messages. */
 export function decodeContractError(err: unknown): string {
   const e = err as EthersErrorLike | undefined;
-  if (!e) return "Transaction failed. Please try again.";
+  if (!e) return "Request failed. Please try again.";
+
+  // Preserve explicit friendly wallet/network messages thrown by lib/wallet.ts
+  if (
+    err instanceof Error &&
+    (err.message.startsWith("MetaMask not detected") ||
+      err.message.startsWith("Network switch") ||
+      err.message.startsWith("Adding Avalanche Fuji") ||
+      err.message.startsWith("Wallet is not on Avalanche Fuji") ||
+      err.message.startsWith("Wallet connection request") ||
+      err.message.startsWith("Unable to switch network"))
+  ) {
+    return err.message;
+  }
 
   if (e.code === "ACTION_REJECTED" || e.code === 4001 || e.info?.error?.code === 4001) {
     return "Transaction signature was rejected in your wallet.";
@@ -324,6 +356,26 @@ export function decodeContractError(err: unknown): string {
   if (lower.includes("user rejected") || lower.includes("user denied")) {
     return "Transaction signature was rejected in your wallet.";
   }
+  if (lower.includes("metamask not detected") || lower.includes("no evm wallet")) {
+    return "MetaMask not detected. Install MetaMask or Core wallet to continue.";
+  }
+  if (
+    e.code === "TIMEOUT" ||
+    e.code === "NETWORK_ERROR" ||
+    e.code === "SERVER_ERROR" ||
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("failed to fetch") ||
+    lower.includes("network error") ||
+    lower.includes("could not coalesce error") ||
+    lower.includes("too many requests") ||
+    lower.includes("429") ||
+    lower.includes("502") ||
+    lower.includes("503")
+  ) {
+    return "Unable to reach Avalanche Fuji RPC (network timeout or temporary RPC error). Please try again.";
+  }
 
-  return e.reason || e.shortMessage || e.message || "Transaction failed.";
+  const fallback = e.reason || e.shortMessage || e.message || "Request failed.";
+  return sanitizeFallbackMessage(fallback);
 }
