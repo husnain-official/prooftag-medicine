@@ -189,3 +189,66 @@ export async function fetchProduct(productId: string): Promise<{
     },
   };
 }
+
+/** Checks on-chain via public Fuji RPC whether an address is an approved manufacturer. */
+export async function isManufacturerApproved(address: string): Promise<boolean> {
+  const contract = getReadOnlyContract();
+  return Boolean(await contract.isApprovedManufacturer(address));
+}
+
+interface EthersErrorLike {
+  code?: string | number;
+  reason?: string;
+  shortMessage?: string;
+  message?: string;
+  info?: {
+    error?: {
+      code?: number;
+      message?: string;
+    };
+  };
+}
+
+/** Maps ethers v6 / ProductRegistry revert errors into user-friendly messages. */
+export function decodeContractError(err: unknown): string {
+  const e = err as EthersErrorLike | undefined;
+  if (!e) return "Transaction failed. Please try again.";
+
+  if (e.code === "ACTION_REJECTED" || e.code === 4001 || e.info?.error?.code === 4001) {
+    return "Transaction signature was rejected in your wallet.";
+  }
+
+  const rawText = [
+    e.reason,
+    e.shortMessage,
+    e.info?.error?.message,
+    e.message,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+  const lower = rawText.toLowerCase();
+
+  if (lower.includes("already registered")) {
+    return "Duplicate Product ID: this ID is already registered on-chain. ProductRegistry permanently rejects duplicate registrations.";
+  }
+  if (lower.includes("not an approved manufacturer")) {
+    return "Unauthorized wallet: your connected address is not an approved manufacturer on ProductRegistry.";
+  }
+  if (lower.includes("caller is not admin")) {
+    return "Unauthorized wallet: only the contract admin wallet can perform this action.";
+  }
+  if (lower.includes("empty productid")) {
+    return "Product ID cannot be empty.";
+  }
+  if (lower.includes("product not found")) {
+    return "Product ID was not found in the registry.";
+  }
+  if (lower.includes("insufficient funds")) {
+    return "Insufficient Fuji AVAX balance to cover gas fees. Fund your wallet from the Avalanche Fuji faucet.";
+  }
+  if (lower.includes("user rejected") || lower.includes("user denied")) {
+    return "Transaction signature was rejected in your wallet.";
+  }
+
+  return e.reason || e.shortMessage || e.message || "Transaction failed.";
+}
