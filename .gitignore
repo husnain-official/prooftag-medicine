@@ -1,0 +1,12 @@
+.env
+node_modules
+.next
+*.docx
+
+# Hardhat
+artifacts/
+cache/
+deployments/
+typechain-types/
+coverage/
+coverage.json
