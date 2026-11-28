@@ -8,6 +8,9 @@ import {
   decodeContractError,
   getWriteContract,
   isManufacturerApproved,
+  MAX_METADATA_URI_LENGTH,
+  MAX_PRODUCT_ID_LENGTH,
+  validateProductId,
 } from "@/lib/registry";
 import { useFujiWallet } from "@/lib/useFujiWallet";
 import { FUJI_EXPLORER_URL, shortenAddress } from "@/lib/wallet";
@@ -89,8 +92,22 @@ export default function ManufacturerPage() {
     if (!walletAddress || !isApproved) return;
 
     const trimmedId = productId.trim();
-    if (!trimmedId) {
-      setTxState({ status: "error", message: "Product ID is required." });
+    const idError = validateProductId(trimmedId);
+    if (idError) {
+      setTxState({ status: "error", message: idError });
+      return;
+    }
+
+    if (
+      !drugName.trim() ||
+      !strength.trim() ||
+      !batch.trim() ||
+      !expiry.trim()
+    ) {
+      setTxState({
+        status: "error",
+        message: "Drug name, strength, batch number, and expiry date are required.",
+      });
       return;
     }
 
@@ -109,6 +126,14 @@ export default function ManufacturerPage() {
     const metadataURI = `data:application/json;utf8,${encodeURIComponent(
       JSON.stringify(metadataPayload)
     )}`;
+
+    if (metadataURI.length > MAX_METADATA_URI_LENGTH) {
+      setTxState({
+        status: "error",
+        message: `Metadata payload exceeds the ${MAX_METADATA_URI_LENGTH}-byte limit. Shorten the optional image URL or fields.`,
+      });
+      return;
+    }
 
     let submittedHash: string | undefined;
 
@@ -309,6 +334,7 @@ export default function ManufacturerPage() {
                   id="productId"
                   type="text"
                   required
+                  maxLength={MAX_PRODUCT_ID_LENGTH}
                   value={productId}
                   onChange={(e) => setProductId(e.target.value)}
                   placeholder="e.g. AMOX-500MG-BATCH-XYZ-001"

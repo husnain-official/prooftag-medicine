@@ -30,6 +30,15 @@ export enum RecallStatus {
   UnderInvestigation = 2,
 }
 
+export enum CustodyStatus {
+  Manufactured = 0,
+  InWarehouse = 1,
+  InTransit = 2,
+  AtPharmacy = 3,
+  Dispensed = 4,
+  FlaggedDiverted = 5,
+}
+
 /** Exact enum-index label tuples matching contracts/ProductRegistry.sol. */
 export const REGISTRY_STATUS_LABELS = ["Registered", "Revoked"] as const;
 export const RISK_STATUS_LABELS = ["None", "Flagged", "Cleared"] as const;
@@ -38,12 +47,22 @@ export const RECALL_STATUS_LABELS = [
   "Recalled",
   "Under Investigation",
 ] as const;
+export const CUSTODY_STATUS_LABELS = [
+  "Manufactured",
+  "In Warehouse",
+  "In Transit",
+  "At Pharmacy",
+  "Dispensed",
+  "Flagged Diverted",
+] as const;
 
 export type StatusLabel =
   | (typeof REGISTRY_STATUS_LABELS)[number]
   | (typeof RISK_STATUS_LABELS)[number]
   | (typeof RECALL_STATUS_LABELS)[number]
   | "Not found";
+
+export type CustodyLabel = (typeof CUSTODY_STATUS_LABELS)[number];
 
 const STATUS_BADGE_CLASSES: Record<StatusLabel, string> = {
   Registered: "border-emerald-200 bg-emerald-100 text-emerald-800",
@@ -115,6 +134,7 @@ export interface ProductRecord {
   registryStatus: RegistryStatus;
   riskStatus: RiskStatus;
   recallStatus: RecallStatus;
+  custodyStatus: CustodyStatus;
 }
 
 const CONTRACT_ABI = PRODUCT_REGISTRY_ABI as unknown as InterfaceAbi;
@@ -196,8 +216,63 @@ export async function fetchProduct(productId: string): Promise<{
       registryStatus: Number(raw.registryStatus) as RegistryStatus,
       riskStatus: Number(raw.riskStatus) as RiskStatus,
       recallStatus: Number(raw.recallStatus) as RecallStatus,
+      custodyStatus: Number(raw.custodyStatus) as CustodyStatus,
     },
   };
+}
+
+export const MAX_PRODUCT_ID_LENGTH = 256;
+export const MAX_METADATA_URI_LENGTH = 4096;
+
+/** Validates productId length and rejects ASCII control characters. */
+export function validateProductId(rawId: string): string | null {
+  const trimmed = rawId.trim();
+  if (!trimmed) {
+    return "Product ID cannot be empty.";
+  }
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return "Invalid Product ID format: control characters are not allowed.";
+  }
+  if (trimmed.length > MAX_PRODUCT_ID_LENGTH) {
+    return `Product ID must be ${MAX_PRODUCT_ID_LENGTH} characters or fewer.`;
+  }
+  return null;
+}
+
+export interface WalletRoles {
+  isAdmin: boolean;
+  isManufacturer: boolean;
+  isDistributor: boolean;
+  isPharmacy: boolean;
+}
+
+/** Fetches role flags for an address via ProductRegistry.getRoles(address). */
+export async function fetchWalletRoles(address: string): Promise<WalletRoles> {
+  const contract = getReadOnlyContract();
+  const [isAdmin, isManufacturer, isDistributor, isPharmacy] =
+    await contract.getRoles(address);
+  return {
+    isAdmin: Boolean(isAdmin),
+    isManufacturer: Boolean(isManufacturer),
+    isDistributor: Boolean(isDistributor),
+    isPharmacy: Boolean(isPharmacy),
+  };
+}
+
+export type StatusMutationMethod =
+  | "updateRegistryStatus"
+  | "updateRiskStatus"
+  | "updateRecallStatus";
+
+/** Calls a ProductRegistry status update function, passing relatedRequestId (default 0). */
+export async function sendStatusUpdate(
+  contract: Contract,
+  method: StatusMutationMethod,
+  productId: string,
+  newStatus: number,
+  relatedRequestId = 0
+) {
+  return contract[method](productId, newStatus, relatedRequestId);
 }
 
 /** Checks on-chain via public Fuji RPC whether an address is an approved manufacturer. */
@@ -346,6 +421,42 @@ export function decodeContractError(err: unknown): string {
   }
   if (lower.includes("empty productid")) {
     return "Product ID cannot be empty.";
+  }
+  if (lower.includes("productid too long")) {
+    return `Product ID exceeds the ${MAX_PRODUCT_ID_LENGTH}-character on-chain limit.`;
+  }
+  if (lower.includes("empty metadatauri")) {
+    return "Product metadata URI cannot be empty.";
+  }
+  if (lower.includes("metadatauri too long")) {
+    return `Metadata payload exceeds the ${MAX_METADATA_URI_LENGTH}-byte on-chain limit. Shorten the image URL or fields.`;
+  }
+  if (lower.includes("invalidcustodytransition")) {
+    return "Invalid custody stage transition for the product's current supply stage.";
+  }
+  if (lower.includes("unauthorizedcustodyrole")) {
+    return "Unauthorized role: your wallet does not have permission to advance custody from this stage.";
+  }
+  if (lower.includes("notproductmanufacturer")) {
+    return "Only the manufacturer wallet that originally registered this product can move it from Manufactured.";
+  }
+  if (lower.includes("adminrequiredfordiversion")) {
+    return "Admin only: only the contract admin can mark or recover a product from FlaggedDiverted.";
+  }
+  if (lower.includes("unauthorizedrequesttype")) {
+    return "Unauthorized role: your wallet does not have permission to submit this request type.";
+  }
+  if (lower.includes("requestnotfound")) {
+    return "Request ID was not found in the registry.";
+  }
+  if (lower.includes("notrequestcreator")) {
+    return "Only the original request creator can cancel this request.";
+  }
+  if (lower.includes("invalidrequesttransition")) {
+    return "Invalid request status transition for the request's current state.";
+  }
+  if (lower.includes("decisionnoteuri too long")) {
+    return `Decision note URI exceeds the ${MAX_METADATA_URI_LENGTH}-byte on-chain limit.`;
   }
   if (lower.includes("product not found")) {
     return "Product ID was not found in the registry.";

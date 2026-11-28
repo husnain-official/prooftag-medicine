@@ -17,6 +17,7 @@ import {
   RecallStatus,
   RegistryStatus,
   RiskStatus,
+  validateProductId,
 } from "@/lib/registry";
 import { FUJI_EXPLORER_URL } from "@/lib/wallet";
 
@@ -107,13 +108,12 @@ export function VerifyClient() {
     setInputId(cleanId);
     setImageLoadFailed(false);
 
-    // Guard against malformed ?id= query parameters (control chars or excessive length).
-    if (/[\u0000-\u001F\u007F]/.test(cleanId) || cleanId.length > 256) {
+    const validationError = validateProductId(cleanId);
+    if (validationError) {
       setLookup({
         status: "error",
         queryId: cleanId.slice(0, 64),
-        message:
-          "Invalid Product ID format. Ensure the ID contains no control characters and is 256 characters or fewer.",
+        message: validationError,
       });
       return;
     }

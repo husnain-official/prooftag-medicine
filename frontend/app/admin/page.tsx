@@ -569,7 +569,7 @@ export default function AdminPage() {
                     }
                     onClick={() =>
                       void runStatusAction("Flag", (c, id) =>
-                        c.updateRiskStatus(id, RiskStatus.Flagged)
+                        c.updateRiskStatus(id, RiskStatus.Flagged, 0)
                       )
                     }
                     className="rounded-lg border border-amber-300 bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -587,7 +587,7 @@ export default function AdminPage() {
                     }
                     onClick={() =>
                       void runStatusAction("Clear flag", (c, id) =>
-                        c.updateRiskStatus(id, RiskStatus.Cleared)
+                        c.updateRiskStatus(id, RiskStatus.Cleared, 0)
                       )
                     }
                     className="rounded-lg border border-emerald-300 bg-emerald-100 px-3.5 py-2 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -605,7 +605,7 @@ export default function AdminPage() {
                     }
                     onClick={() =>
                       void runStatusAction("Mark Recalled", (c, id) =>
-                        c.updateRecallStatus(id, RecallStatus.Recalled)
+                        c.updateRecallStatus(id, RecallStatus.Recalled, 0)
                       )
                     }
                     className="rounded-lg border border-red-300 bg-red-100 px-3.5 py-2 text-xs font-semibold text-red-900 transition-colors hover:bg-red-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -628,7 +628,8 @@ export default function AdminPage() {
                         (c, id) =>
                           c.updateRecallStatus(
                             id,
-                            RecallStatus.UnderInvestigation
+                            RecallStatus.UnderInvestigation,
+                            0
                           )
                       )
                     }
@@ -647,7 +648,7 @@ export default function AdminPage() {
                     }
                     onClick={() =>
                       void runStatusAction("Clear Recall Status", (c, id) =>
-                        c.updateRecallStatus(id, RecallStatus.None)
+                        c.updateRecallStatus(id, RecallStatus.None, 0)
                       )
                     }
                     className="rounded-lg border border-emerald-300 bg-emerald-100 px-3.5 py-2 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -660,7 +661,7 @@ export default function AdminPage() {
                     disabled={!isAdmin || isStatusBusy || isRevoked}
                     onClick={() =>
                       void runStatusAction("Revoke", (c, id) =>
-                        c.updateRegistryStatus(id, RegistryStatus.Revoked)
+                        c.updateRegistryStatus(id, RegistryStatus.Revoked, 0)
                       )
                     }
                     className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-45"
