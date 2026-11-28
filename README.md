@@ -132,20 +132,20 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Manufactured: "registerProduct()"
-  Manufactured --> InWarehouse: "Product Manufacturer"
-  Manufactured --> InTransit: "Product Manufacturer"
-  InWarehouse --> InTransit: "Distributor"
-  InWarehouse --> AtPharmacy: "Distributor"
-  InTransit --> AtPharmacy: "Distributor"
-  InTransit --> InWarehouse: "Distributor"
-  AtPharmacy --> Dispensed: "Pharmacy"
-  Manufactured --> FlaggedDiverted: "Admin only"
-  InWarehouse --> FlaggedDiverted: "Admin only"
-  InTransit --> FlaggedDiverted: "Admin only"
-  AtPharmacy --> FlaggedDiverted: "Admin only"
-  Dispensed --> FlaggedDiverted: "Admin only"
-  FlaggedDiverted --> InWarehouse: "Admin recovery (or any stage)"
+  [*] --> Manufactured: registerProduct()
+  Manufactured --> InWarehouse: Product Manufacturer
+  Manufactured --> InTransit: Product Manufacturer
+  InWarehouse --> InTransit: Distributor
+  InWarehouse --> AtPharmacy: Distributor
+  InTransit --> AtPharmacy: Distributor
+  InTransit --> InWarehouse: Distributor
+  AtPharmacy --> Dispensed: Pharmacy
+  Manufactured --> FlaggedDiverted: Admin only
+  InWarehouse --> FlaggedDiverted: Admin only
+  InTransit --> FlaggedDiverted: Admin only
+  AtPharmacy --> FlaggedDiverted: Admin only
+  Dispensed --> FlaggedDiverted: Admin only
+  FlaggedDiverted --> InWarehouse: Admin recovery (or any stage)
 ```
 
 | Current Stage | Allowed Target Stages | Who May Transition |

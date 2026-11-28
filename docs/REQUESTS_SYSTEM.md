@@ -82,14 +82,14 @@ Contract enum `RequestStatus`: `Open` (0), `UnderReview` (1), `Approved` (2), `R
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Open: "createRequest() by creator"
-  Open --> UnderReview: "Admin (setRequestStatus)"
-  Open --> Approved: "Admin (setRequestStatus)"
-  Open --> Rejected: "Admin (setRequestStatus)"
-  Open --> Cancelled: "Creator only (cancelRequest)"
-  UnderReview --> Approved: "Admin (setRequestStatus)"
-  UnderReview --> Rejected: "Admin (setRequestStatus)"
-  Approved --> Executed: "Admin (setRequestStatus)"
+  [*] --> Open: createRequest() by creator
+  Open --> UnderReview: Admin setRequestStatus
+  Open --> Approved: Admin setRequestStatus
+  Open --> Rejected: Admin setRequestStatus
+  Open --> Cancelled: Creator only cancelRequest
+  UnderReview --> Approved: Admin setRequestStatus
+  UnderReview --> Rejected: Admin setRequestStatus
+  Approved --> Executed: Admin setRequestStatus
   Rejected --> [*]
   Executed --> [*]
   Cancelled --> [*]

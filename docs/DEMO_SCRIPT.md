@@ -11,14 +11,14 @@
 ## Table of Contents
 
 - [0. Setup (Before Recording)](#0-setup-before-recording)
-- [1. Public Verify Page — Normal Product (0:00–0:40)](#1-public-verify-page--normal-product-000040)
+- [1. Public Verify Page: Normal Product (0:00–0:40)](#1-public-verify-page-normal-product-000040)
 - [2. Flagged and Recalled Products (0:40–1:15)](#2-flagged-and-recalled-products-040115)
 - [3. Manufacturer Registers a New Product (1:15–1:50)](#3-manufacturer-registers-a-new-product-115150)
-- [4. Custody Flow: Manufacturer -> Distributor -> Pharmacy (1:50–2:40)](#4-custody-flow-manufacturer---distributor---pharmacy-150240)
-- [5. Diversion Report — Pharmacy Files a Report (2:40–3:15)](#5-diversion-report--pharmacy-files-a-report-240315)
+- [4. Custody Flow (Manufacturer, Distributor, Pharmacy) (1:50–2:40)](#4-custody-flow-manufacturer-distributor-pharmacy-150240)
+- [5. Diversion Report (Pharmacy Files a Report) (2:40–3:15)](#5-diversion-report-pharmacy-files-a-report-240315)
 - [6. Admin Flags the Product with Request Linked (3:15–3:50)](#6-admin-flags-the-product-with-request-linked-315350)
 - [7. Verify Shows the Warning (3:50–4:00)](#7-verify-shows-the-warning-350400)
-- [Closing: "What stops someone from copying a QR code?"](#closing-what-stops-someone-from-copying-a-qr-code)
+- [Closing: What Stops Someone From Copying a QR Code](#closing-what-stops-someone-from-copying-a-qr-code)
 - [Quick Reference](#quick-reference)
 
 ---
@@ -32,7 +32,7 @@
 
 ---
 
-## 1. Public Verify Page — Normal Product (0:00–0:40)
+## 1. Public Verify Page: Normal Product (0:00–0:40)
 
 **Wallet:** None needed (stay disconnected or ignore MetaMask)
 
@@ -94,7 +94,7 @@
 
 ---
 
-## 4. Custody Flow: Manufacturer -> Distributor -> Pharmacy (1:50–2:40)
+## 4. Custody Flow (Manufacturer, Distributor, Pharmacy) (1:50–2:40)
 
 ### 4a. Manufacturer Moves to In Warehouse
 
@@ -135,7 +135,7 @@
 
 ---
 
-## 5. Diversion Report — Pharmacy Files a Report (2:40–3:15)
+## 5. Diversion Report (Pharmacy Files a Report) (2:40–3:15)
 
 **Wallet:** Still **Pharmacy** *(any Fuji wallet with gas can file a `Diversion Report`)*
 
@@ -186,7 +186,7 @@
 
 ---
 
-## Closing: "What stops someone from copying a QR code?"
+## Closing: What Stops Someone From Copying a QR Code
 
 **Say:**
 > "To be completely transparent: nothing in a plain QR code stops someone from photocopying the code onto a fake box. A QR code is a lookup pointing to the digital record, not an anti-counterfeit seal. The blockchain proves *which approved wallet declared what and when* — it does not by itself prove the physical medicine inside a pack matches that record.

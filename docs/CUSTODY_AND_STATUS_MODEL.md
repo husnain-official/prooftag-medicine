@@ -5,7 +5,7 @@
 ## Table of Contents
 
 - [Four Independent Status Dimensions](#four-independent-status-dimensions)
-- [How Dimensions Combine on `/`](#how-dimensions-combine-on-)
+- [How Dimensions Combine on the Verify Page](#how-dimensions-combine-on-the-verify-page)
 - [Alert Banners and Public Diversion Messaging](#alert-banners-and-public-diversion-messaging)
 - [Pharmacy Portal Safety Blocks](#pharmacy-portal-safety-blocks)
 
@@ -46,7 +46,7 @@ ProofTag Medicine intentionally keeps **Registry**, **Risk**, **Recall**, and **
 | `Dispensed` | `4` | `Dispensed` | Declared dispensed by an approved Pharmacy (`AtPharmacy` -> `Dispensed`). Re-appearance in retail channels may indicate label reuse or diversion. |
 | `FlaggedDiverted` | `5` | `Flagged/Diverted` | Admin marked the product diverted outside authorized supply channels (Admin only to set or clear). |
 
-## How Dimensions Combine on `/`
+## How Dimensions Combine on the Verify Page
 
 On [`VerifyClient.tsx`](../frontend/components/VerifyClient.tsx), all four dimensions are displayed in a four-row status table so users see the complete state simultaneously.
 
