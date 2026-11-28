@@ -1,11 +1,13 @@
 import {
   Contract,
+  EventLog,
   FetchRequest,
   InterfaceAbi,
   JsonRpcProvider,
   Signer,
 } from "ethers";
 import {
+  DEPLOYMENT_BLOCK,
   FUJI_CHAIN_ID,
   PRODUCT_REGISTRY_ABI,
   PRODUCT_REGISTRY_ADDRESS,
@@ -251,6 +253,24 @@ export async function fetchProduct(productId: string): Promise<{
 export const MAX_PRODUCT_ID_LENGTH = 256;
 export const MAX_METADATA_URI_LENGTH = 4096;
 
+/** Extracts ?id=... from scanned/pasted URLs or returns a raw product ID string. */
+export function extractProductId(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return "";
+
+  try {
+    const parsed = new URL(trimmed, "https://prooftag.local");
+    const idParam = parsed.searchParams.get("id");
+    if (idParam && idParam.trim()) {
+      return idParam.trim();
+    }
+  } catch {
+    // Not a URL — treat as a raw product ID.
+  }
+
+  return trimmed;
+}
+
 /** Validates productId length and rejects ASCII control characters. */
 export function validateProductId(rawId: string): string | null {
   const trimmed = rawId.trim();
@@ -271,6 +291,70 @@ export interface WalletRoles {
   isManufacturer: boolean;
   isDistributor: boolean;
   isPharmacy: boolean;
+}
+
+export const ROLE_LABELS = ["Manufacturer", "Distributor", "Pharmacy"] as const;
+export type ManagedRoleLabel = (typeof ROLE_LABELS)[number];
+
+export interface RoleChangeEvent {
+  account: string;
+  role: ManagedRoleLabel;
+  enabled: boolean;
+  actor: string;
+  txHash: string;
+  blockNumber: number;
+  logIndex: number;
+}
+
+const FUJI_LOG_CHUNK_SIZE = 2000;
+const FUJI_MAX_LOOKBACK_BLOCKS = 10_000;
+
+/** Queries recent RoleUpdated events in 2,000-block chunks to stay within Fuji RPC limits. */
+export async function fetchRecentRoleChanges(
+  limit = 10
+): Promise<RoleChangeEvent[]> {
+  const provider = getReadOnlyProvider();
+  const contract = getReadOnlyContract();
+  const latestBlock = await provider.getBlockNumber();
+
+  const floorBlock = Math.max(
+    DEPLOYMENT_BLOCK,
+    latestBlock - FUJI_MAX_LOOKBACK_BLOCKS
+  );
+  const events: RoleChangeEvent[] = [];
+
+  for (
+    let toBlock = latestBlock;
+    toBlock >= floorBlock && events.length < limit;
+    toBlock -= FUJI_LOG_CHUNK_SIZE
+  ) {
+    const fromBlock = Math.max(floorBlock, toBlock - FUJI_LOG_CHUNK_SIZE + 1);
+    const logs = await contract.queryFilter(
+      contract.filters.RoleUpdated(),
+      fromBlock,
+      toBlock
+    );
+
+    for (let i = logs.length - 1; i >= 0; i--) {
+      const log = logs[i];
+      if (!(log instanceof EventLog)) continue;
+      const roleIdx = Number(log.args.role);
+      events.push({
+        account: String(log.args.account),
+        role: ROLE_LABELS[roleIdx] ?? "Manufacturer",
+        enabled: Boolean(log.args.enabled),
+        actor: String(log.args.actor),
+        txHash: log.transactionHash,
+        blockNumber: log.blockNumber,
+        logIndex: log.index,
+      });
+      if (events.length >= limit) break;
+    }
+
+    if (fromBlock === floorBlock) break;
+  }
+
+  return events;
 }
 
 /** Fetches role flags for an address via ProductRegistry.getRoles(address). */

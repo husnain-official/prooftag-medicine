@@ -2,11 +2,13 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { QrScannerBox } from "@/components/QrScannerBox";
 import { PRODUCT_REGISTRY_ADDRESS } from "@/lib/contract";
 import {
   CustodyStatus,
   decodeContractError,
   DecodedProductMetadata,
+  extractProductId,
   fetchProduct,
   formatRegistryTimestamp,
   getCustodyStatusBadge,
@@ -23,8 +25,6 @@ import {
 } from "@/lib/registry";
 import { FUJI_EXPLORER_URL } from "@/lib/wallet";
 
-const QR_READER_ELEMENT_ID = "prooftag-qr-reader";
-
 const EXACT_DISCLAIMER =
   "Registered means a valid on-chain record exists. It does not by itself prove the physical medicine is authentic or safe.";
 
@@ -34,61 +34,6 @@ type LookupState =
   | { status: "not_found"; queryId: string }
   | { status: "found"; queryId: string; product: ProductRecord; metadata: DecodedProductMetadata }
   | { status: "error"; queryId: string; message: string };
-
-/** Extracts ?id=... from scanned URLs or returns a raw product ID string. */
-function extractProductId(rawInput: string): string {
-  const trimmed = rawInput.trim();
-  if (!trimmed) return "";
-
-  try {
-    const parsed = new URL(trimmed, "https://prooftag.local");
-    const idParam = parsed.searchParams.get("id");
-    if (idParam && idParam.trim()) {
-      return idParam.trim();
-    }
-  } catch {
-    // Not a URL — treat as a raw product ID.
-  }
-
-  return trimmed;
-}
-
-function formatCameraError(err: unknown): string {
-  const name =
-    typeof err === "object" && err !== null && "name" in err
-      ? String((err as { name: unknown }).name)
-      : "";
-  const msg = err instanceof Error ? err.message : String(err || "");
-  const combined = `${name} ${msg}`.toLowerCase();
-
-  if (
-    combined.includes("notallowed") ||
-    combined.includes("permission") ||
-    combined.includes("denied")
-  ) {
-    return "Camera permission was denied. Allow camera access in your browser settings or type the Product ID manually.";
-  }
-  if (
-    combined.includes("notfound") ||
-    combined.includes("no camera") ||
-    combined.includes("requested device not found") ||
-    combined.includes("overconstrained")
-  ) {
-    return "No compatible camera was found on this device. Enter the Product ID manually instead.";
-  }
-  if (combined.includes("notreadable") || combined.includes("trackstart")) {
-    return "Camera is currently in use by another app. Close it and try again, or enter the Product ID manually.";
-  }
-  if (
-    combined.includes("mediadevices") ||
-    combined.includes("insecure") ||
-    combined.includes("https")
-  ) {
-    return "Camera access requires HTTPS or localhost. Enter the Product ID manually instead.";
-  }
-
-  return msg || "Could not start camera scanner. Enter the Product ID manually.";
-}
 
 export function VerifyClient() {
   const router = useRouter();
@@ -152,93 +97,24 @@ export function VerifyClient() {
     void runVerification(urlId);
   }, [urlId, runVerification]);
 
-  // Start/stop html5-qrcode camera cleanly on toggle or unmount.
-  useEffect(() => {
-    if (!scannerOpen) return;
+  const handleScanSuccess = useCallback(
+    (extracted: string) => {
+      setInputId(extracted);
+      setLookup({ status: "loading", queryId: extracted });
+      lastAutoQueriedRef.current = extracted;
+      router.replace(`/?id=${encodeURIComponent(extracted)}`, { scroll: false });
+      void runVerification(extracted);
+    },
+    [router, runVerification]
+  );
 
-    let cancelled = false;
-    let instance: InstanceType<typeof import("html5-qrcode").Html5Qrcode> | null =
-      null;
-    let stopped = false;
+  const handleCloseScanner = useCallback(() => {
+    setScannerOpen(false);
+  }, []);
 
-    async function stopAndClear() {
-      if (!instance || stopped) return;
-      stopped = true;
-      try {
-        if (instance.isScanning) {
-          await instance.stop();
-        }
-      } catch {
-        // Ignore stop errors if stream already closed.
-      }
-      try {
-        instance.clear();
-      } catch {
-        // Ignore DOM cleanup errors.
-      }
-    }
-
-    async function startScanner() {
-      try {
-        if (
-          typeof navigator === "undefined" ||
-          !navigator.mediaDevices?.getUserMedia
-        ) {
-          throw new Error("Camera mediaDevices API is unavailable in this browser/context.");
-        }
-
-        const { Html5Qrcode } = await import("html5-qrcode");
-        if (cancelled) return;
-
-        instance = new Html5Qrcode(QR_READER_ELEMENT_ID);
-
-        let handledScan = false;
-        await instance.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
-          (decodedText) => {
-            if (handledScan || cancelled) return;
-            const extracted = extractProductId(decodedText);
-            if (!extracted) return;
-
-            handledScan = true;
-            setInputId(extracted);
-            setLookup({ status: "loading", queryId: extracted });
-            lastAutoQueriedRef.current = extracted;
-            router.replace(`/?id=${encodeURIComponent(extracted)}`, {
-              scroll: false,
-            });
-            void runVerification(extracted);
-            void stopAndClear().finally(() => {
-              if (!cancelled) {
-                setScannerOpen(false);
-              }
-            });
-          },
-          () => {
-            // Per-frame decode misses are expected while aiming the camera.
-          }
-        );
-
-        if (cancelled) {
-          await stopAndClear();
-        }
-      } catch (err) {
-        await stopAndClear();
-        if (!cancelled) {
-          setScannerError(formatCameraError(err));
-          setScannerOpen(false);
-        }
-      }
-    }
-
-    void startScanner();
-
-    return () => {
-      cancelled = true;
-      void stopAndClear();
-    };
-  }, [scannerOpen, router, runVerification]);
+  const handleScannerError = useCallback((message: string) => {
+    setScannerError(message);
+  }, []);
 
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
@@ -337,24 +213,12 @@ export function VerifyClient() {
           </div>
         )}
 
-        {scannerOpen && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-900 p-4 text-white">
-            <div className="mb-3 flex items-center justify-between text-xs text-slate-300">
-              <span>Point your camera at a ProofTag QR code</span>
-              <button
-                type="button"
-                onClick={() => setScannerOpen(false)}
-                className="rounded bg-slate-800 px-2.5 py-1 font-medium text-white hover:bg-slate-700"
-              >
-                Close
-              </button>
-            </div>
-            <div
-              id={QR_READER_ELEMENT_ID}
-              className="mx-auto max-w-sm overflow-hidden rounded-lg bg-black"
-            />
-          </div>
-        )}
+        <QrScannerBox
+          open={scannerOpen}
+          onScanSuccess={handleScanSuccess}
+          onClose={handleCloseScanner}
+          onError={handleScannerError}
+        />
       </section>
 
       {/* Verification Results Region */}

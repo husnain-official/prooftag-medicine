@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
+import { CustodyWorkspace } from "@/components/CustodyWorkspace";
 import { WalletGuardBanner } from "@/components/WalletGuardBanner";
 import {
   decodeContractError,
@@ -606,6 +607,15 @@ export default function ManufacturerPage() {
           </p>
         </section>
       </div>
+
+      {/* Custody Stage Section (Manufacturer moves own Manufactured -> InWarehouse / InTransit) */}
+      <CustodyWorkspace
+        mode="manufacturer"
+        connectedAddress={walletAddress}
+        disabled={!walletAddress || isWrongNetwork || !isApproved || checkingAuth}
+        title="Update Supply-Chain Custody Stage"
+        subtitle="For products registered by your connected manufacturer wallet, move stage from Manufactured to In Warehouse or In Transit."
+      />
     </div>
   );
 }

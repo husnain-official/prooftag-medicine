@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { getAddress, isAddress } from "ethers";
+import { getAddress, isAddress, ZeroAddress } from "ethers";
 import { WalletGuardBanner } from "@/components/WalletGuardBanner";
 import {
   CUSTODY_STATUS_LABELS,
@@ -9,6 +9,8 @@ import {
   decodeContractError,
   DecodedProductMetadata,
   fetchProduct,
+  fetchRecentRoleChanges,
+  fetchWalletRoles,
   formatRegistryTimestamp,
   getContractAdmin,
   getCustodyStatusBadge,
@@ -17,15 +19,43 @@ import {
   getRegistryStatusBadge,
   getRiskStatusBadge,
   getWriteContract,
-  isManufacturerApproved,
+  ManagedRoleLabel,
   parseMetadataURI,
   ProductRecord,
   RecallStatus,
   RegistryStatus,
   RiskStatus,
+  RoleChangeEvent,
+  WalletRoles,
 } from "@/lib/registry";
 import { useFujiWallet } from "@/lib/useFujiWallet";
 import { FUJI_EXPLORER_URL, shortenAddress } from "@/lib/wallet";
+
+const MANAGED_ROLES: ReadonlyArray<{
+  role: ManagedRoleLabel;
+  flagKey: keyof Omit<WalletRoles, "isAdmin">;
+  approveFn: "approveManufacturer" | "approveDistributor" | "approvePharmacy";
+  removeFn: "removeManufacturer" | "removeDistributor" | "removePharmacy";
+}> = [
+  {
+    role: "Manufacturer",
+    flagKey: "isManufacturer",
+    approveFn: "approveManufacturer",
+    removeFn: "removeManufacturer",
+  },
+  {
+    role: "Distributor",
+    flagKey: "isDistributor",
+    approveFn: "approveDistributor",
+    removeFn: "removeDistributor",
+  },
+  {
+    role: "Pharmacy",
+    flagKey: "isPharmacy",
+    approveFn: "approvePharmacy",
+    removeFn: "removePharmacy",
+  },
+];
 
 type LookupState =
   | { status: "idle" }
@@ -76,18 +106,21 @@ export default function AdminPage() {
     }
   }, [statusTx.status]);
 
-  // Manufacturer management state
-  const [manufacturerInput, setManufacturerInput] = useState("");
-  const [checkingMfg, setCheckingMfg] = useState(false);
-  const [checkedMfg, setCheckedMfg] = useState<{
+  // Role management state (Manufacturer, Distributor, Pharmacy)
+  const [roleAddressInput, setRoleAddressInput] = useState("");
+  const [checkingRoles, setCheckingRoles] = useState(false);
+  const [checkedRoles, setCheckedRoles] = useState<{
     address: string;
-    approved: boolean;
+    roles: WalletRoles;
   } | null>(null);
-  const [mfgTx, setMfgTx] = useState<ActionTxState>({ status: "idle" });
+  const [roleTx, setRoleTx] = useState<ActionTxState>({ status: "idle" });
+  const [recentRoleChanges, setRecentRoleChanges] = useState<RoleChangeEvent[]>([]);
+  const [loadingRoleEvents, setLoadingRoleEvents] = useState(false);
+  const [roleEventsError, setRoleEventsError] = useState<string | null>(null);
 
   const handleAccountChange = useCallback(() => {
     setStatusTx({ status: "idle" });
-    setMfgTx({ status: "idle" });
+    setRoleTx({ status: "idle" });
   }, []);
 
   const {
@@ -115,9 +148,23 @@ export default function AdminPage() {
     }
   }, []);
 
+  const loadRecentRoleEvents = useCallback(async () => {
+    setLoadingRoleEvents(true);
+    setRoleEventsError(null);
+    try {
+      const events = await fetchRecentRoleChanges(10);
+      setRecentRoleChanges(events);
+    } catch {
+      setRoleEventsError("Unable to load recent role change events right now.");
+    } finally {
+      setLoadingRoleEvents(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadContractAdmin();
-  }, [loadContractAdmin]);
+    void loadRecentRoleEvents();
+  }, [loadContractAdmin, loadRecentRoleEvents]);
 
   async function handleConnectWallet() {
     await connect();
@@ -206,56 +253,65 @@ export default function AdminPage() {
     }
   }
 
-  // ── Manufacturer Management ────────────────────────────────────────────────
+  // ── Role Management (Manufacturer, Distributor, Pharmacy) ────────────────
 
-  function parseValidatedManufacturer(): string | null {
-    const trimmed = manufacturerInput.trim();
+  function parseValidatedRoleAddress(): string | null {
+    const trimmed = roleAddressInput.trim();
     if (!trimmed || !isAddress(trimmed)) {
       return null;
     }
-    return getAddress(trimmed);
+    const normalized = getAddress(trimmed);
+    if (normalized === ZeroAddress) {
+      return null;
+    }
+    return normalized;
   }
 
-  async function handleCheckManufacturer() {
+  async function handleCheckRoles() {
     if (!isAdmin) return;
-    setMfgTx({ status: "idle" });
+    setRoleTx({ status: "idle" });
 
-    const addr = parseValidatedManufacturer();
+    const addr = parseValidatedRoleAddress();
     if (!addr) {
-      setMfgTx({
+      setRoleTx({
         status: "error",
-        actionLabel: "Check status",
-        message: "Enter a valid EVM wallet address (0x...).",
+        actionLabel: "Check roles",
+        message: "Enter a valid non-zero EVM wallet address (0x...).",
       });
       return;
     }
 
-    setCheckingMfg(true);
+    setCheckingRoles(true);
     try {
-      const approved = await isManufacturerApproved(addr);
-      setCheckedMfg({ address: addr, approved });
+      const roles = await fetchWalletRoles(addr);
+      setCheckedRoles({ address: addr, roles });
     } catch (err) {
-      setMfgTx({
+      setRoleTx({
         status: "error",
-        actionLabel: "Check status",
+        actionLabel: "Check roles",
         message: decodeContractError(err),
       });
     } finally {
-      setCheckingMfg(false);
+      setCheckingRoles(false);
     }
   }
 
-  async function handleManufacturerTx(mode: "approve" | "remove") {
+  async function handleRoleMutation(
+    roleConfig: (typeof MANAGED_ROLES)[number],
+    mode: "approve" | "remove"
+  ) {
     if (!isAdmin) return;
     const actionLabel =
-      mode === "approve" ? "Approve Manufacturer" : "Remove Manufacturer";
+      mode === "approve"
+        ? `Approve ${roleConfig.role}`
+        : `Remove ${roleConfig.role}`;
 
-    const addr = parseValidatedManufacturer();
+    const addr = parseValidatedRoleAddress();
     if (!addr) {
-      setMfgTx({
+      setRoleTx({
         status: "error",
         actionLabel,
-        message: "Enter a valid EVM wallet address (0x...).",
+        message: "Enter a valid non-zero EVM wallet address (0x...).",
       });
       return;
     }
@@ -263,28 +319,28 @@ export default function AdminPage() {
     let submittedHash: string | undefined;
 
     try {
-      setMfgTx({ status: "signing", actionLabel });
+      setRoleTx({ status: "signing", actionLabel });
       const { contract } = await getWriteContract();
-      const tx =
-        mode === "approve"
-          ? await contract.approveManufacturer(addr)
-          : await contract.removeManufacturer(addr);
+      const fnName =
+        mode === "approve" ? roleConfig.approveFn : roleConfig.removeFn;
+      const tx = await contract[fnName](addr);
       submittedHash = tx.hash;
 
-      setMfgTx({ status: "mining", actionLabel, txHash: tx.hash });
+      setRoleTx({ status: "mining", actionLabel, txHash: tx.hash });
       const receipt = await tx.wait();
 
-      setMfgTx({
+      setRoleTx({
         status: "confirmed",
         actionLabel,
         txHash: receipt?.hash || tx.hash,
         blockNumber: receipt?.blockNumber,
       });
 
-      const approved = await isManufacturerApproved(addr);
-      setCheckedMfg({ address: addr, approved });
+      const updatedRoles = await fetchWalletRoles(addr);
+      setCheckedRoles({ address: addr, roles: updatedRoles });
+      void loadRecentRoleEvents();
     } catch (err) {
-      setMfgTx({
+      setRoleTx({
         status: "error",
         actionLabel,
         message: decodeContractError(err),
@@ -297,7 +353,8 @@ export default function AdminPage() {
   const isRevoked = foundProduct?.registryStatus === RegistryStatus.Revoked;
   const isStatusBusy =
     statusTx.status === "signing" || statusTx.status === "mining";
-  const isMfgBusy = mfgTx.status === "signing" || mfgTx.status === "mining";
+  const isRoleBusy =
+    roleTx.status === "signing" || roleTx.status === "mining";
 
   const overallBadge =
     lookup.status === "found"
@@ -306,11 +363,11 @@ export default function AdminPage() {
         ? getOverallStatusBadge(false, null)
         : null;
 
-  const validatedMfgPreview = parseValidatedManufacturer();
+  const validatedRolePreview = parseValidatedRoleAddress();
   const checkedMatchesCurrent =
-    Boolean(validatedMfgPreview) &&
-    Boolean(checkedMfg) &&
-    checkedMfg!.address.toLowerCase() === validatedMfgPreview!.toLowerCase();
+    Boolean(validatedRolePreview) &&
+    Boolean(checkedRoles) &&
+    checkedRoles!.address.toLowerCase() === validatedRolePreview!.toLowerCase();
 
   return (
     <div className="space-y-6">
@@ -723,88 +780,202 @@ export default function AdminPage() {
         </fieldset>
       </section>
 
-      {/* Manufacturer Management Section */}
+      {/* Role Management Section (Manufacturer, Distributor, Pharmacy) */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900">
-          Manufacturer Authorization
+          Role Management
         </h2>
         <p className="mt-1 text-xs text-slate-500">
-          Inspect approval status via{" "}
-          <code className="rounded bg-slate-100 px-1 py-0.5">
-            isApprovedManufacturer
-          </code>{" "}
-          and approve or remove manufacturer wallets.
+          Inspect current roles via{" "}
+          <code className="rounded bg-slate-100 px-1 py-0.5">getRoles</code>{" "}
+          and approve or remove Manufacturer, Distributor, and Pharmacy wallets.
         </p>
 
         <fieldset disabled={!isAdmin} className="mt-4 space-y-4 disabled:opacity-60">
           <div className="flex flex-col gap-2.5 sm:flex-row">
             <input
               type="text"
-              value={manufacturerInput}
+              value={roleAddressInput}
               onChange={(e) => {
-                setManufacturerInput(e.target.value);
-                setMfgTx({ status: "idle" });
+                setRoleAddressInput(e.target.value);
+                setRoleTx({ status: "idle" });
               }}
-              placeholder="Manufacturer wallet address (0x...)"
-              aria-label="Manufacturer wallet address"
+              placeholder="Wallet address (0x...)"
+              aria-label="Wallet address for role management"
               className="w-full flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600"
             />
             <button
               type="button"
-              onClick={() => void handleCheckManufacturer()}
-              disabled={!isAdmin || checkingMfg || isMfgBusy}
+              onClick={() => void handleCheckRoles()}
+              disabled={!isAdmin || checkingRoles || isRoleBusy}
               className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {checkingMfg ? "Checking..." : "Check Status"}
+              {checkingRoles ? "Checking..." : "Check Roles"}
             </button>
           </div>
 
-          {checkedMatchesCurrent && checkedMfg && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+          {checkedMatchesCurrent && checkedRoles && (
+            <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
               <span className="break-all font-mono text-xs text-slate-700">
-                {checkedMfg.address}
+                {checkedRoles.address}
               </span>
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                  checkedMfg.approved
-                    ? "border-emerald-200 bg-emerald-100 text-emerald-800"
-                    : "border-slate-300 bg-slate-100 text-slate-700"
-                }`}
-              >
-                {checkedMfg.approved ? "Approved" : "Not Approved"}
-              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {checkedRoles.roles.isAdmin && (
+                  <span className="rounded-full border border-purple-200 bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-800">
+                    Admin
+                  </span>
+                )}
+                {checkedRoles.roles.isManufacturer && (
+                  <span className="rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                    Manufacturer
+                  </span>
+                )}
+                {checkedRoles.roles.isDistributor && (
+                  <span className="rounded-full border border-sky-200 bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
+                    Distributor
+                  </span>
+                )}
+                {checkedRoles.roles.isPharmacy && (
+                  <span className="rounded-full border border-teal-200 bg-teal-100 px-2.5 py-0.5 text-xs font-semibold text-teal-800">
+                    Pharmacy
+                  </span>
+                )}
+                {!checkedRoles.roles.isAdmin &&
+                  !checkedRoles.roles.isManufacturer &&
+                  !checkedRoles.roles.isDistributor &&
+                  !checkedRoles.roles.isPharmacy && (
+                    <span className="rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                      No roles
+                    </span>
+                  )}
+              </div>
             </div>
           )}
 
-          <div className="flex flex-wrap gap-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            {MANAGED_ROLES.map((cfg) => {
+              const currentFlag =
+                checkedMatchesCurrent && checkedRoles
+                  ? checkedRoles.roles[cfg.flagKey]
+                  : null;
+              return (
+                <div
+                  key={cfg.role}
+                  className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900">
+                      {cfg.role}
+                    </span>
+                    {currentFlag !== null && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                          currentFlag
+                            ? "border-emerald-200 bg-emerald-100 text-emerald-800"
+                            : "border-slate-300 bg-white text-slate-600"
+                        }`}
+                      >
+                        {currentFlag ? "Approved" : "Not Approved"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRoleMutation(cfg, "approve")}
+                      disabled={
+                        !isAdmin || isRoleBusy || currentFlag === true
+                      }
+                      className="flex-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRoleMutation(cfg, "remove")}
+                      disabled={
+                        !isAdmin || isRoleBusy || currentFlag === false
+                      }
+                      className="flex-1 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-800 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <TxFeedbackBanner tx={roleTx} />
+        </fieldset>
+
+        {/* Recent Role Changes from RoleUpdated Events */}
+        <div className="mt-6 border-t border-slate-200 pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Recent Role Changes
+            </h3>
             <button
               type="button"
-              onClick={() => void handleManufacturerTx("approve")}
-              disabled={
-                !isAdmin ||
-                isMfgBusy ||
-                (checkedMatchesCurrent && checkedMfg?.approved === true)
-              }
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+              onClick={() => void loadRecentRoleEvents()}
+              disabled={loadingRoleEvents}
+              className="text-xs font-medium text-slate-600 underline hover:text-slate-900 disabled:opacity-50"
             >
-              Approve Manufacturer
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleManufacturerTx("remove")}
-              disabled={
-                !isAdmin ||
-                isMfgBusy ||
-                (checkedMatchesCurrent && checkedMfg?.approved === false)
-              }
-              className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-800 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              Remove Manufacturer
+              {loadingRoleEvents ? "Refreshing..." : "Refresh"}
             </button>
           </div>
 
-          <TxFeedbackBanner tx={mfgTx} />
-        </fieldset>
+          {roleEventsError ? (
+            <p className="mt-2 text-xs text-slate-500">{roleEventsError}</p>
+          ) : loadingRoleEvents && recentRoleChanges.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">
+              Loading RoleUpdated events from Fuji...
+            </p>
+          ) : recentRoleChanges.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">
+              No recent RoleUpdated events found in the latest blocks.
+            </p>
+          ) : (
+            <ul className="mt-2.5 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50">
+              {recentRoleChanges.map((ev) => (
+                <li
+                  key={`${ev.txHash}-${ev.logIndex}`}
+                  className="flex flex-col justify-between gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                        ev.enabled
+                          ? "border-emerald-200 bg-emerald-100 text-emerald-800"
+                          : "border-red-200 bg-red-100 text-red-800"
+                      }`}
+                    >
+                      {ev.enabled ? "Approved" : "Removed"}
+                    </span>
+                    <span className="font-semibold text-slate-800">
+                      {ev.role}
+                    </span>
+                    <span className="font-mono text-slate-700">
+                      {shortenAddress(ev.account)}
+                    </span>
+                    <span className="text-slate-500">
+                      by {shortenAddress(ev.actor)}
+                    </span>
+                  </div>
+                  <a
+                    href={`${FUJI_EXPLORER_URL}/tx/${ev.txHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="shrink-0 font-mono text-emerald-700 underline hover:text-emerald-900"
+                  >
+                    Block #{ev.blockNumber} ↗
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </section>
     </div>
   );

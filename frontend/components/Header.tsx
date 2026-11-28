@@ -2,109 +2,55 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { FUJI_CHAIN_ID } from "@/lib/contract";
-import { decodeContractError } from "@/lib/registry";
-import {
-  connectWallet,
-  getAuthorizedAccount,
-  getCurrentChainId,
-  hasInjectedWallet,
-  parseChainId,
-  shortenAddress,
-  switchToFujiNetwork,
-} from "@/lib/wallet";
+import { useRole, UserRole } from "@/lib/useRole";
+import { shortenAddress } from "@/lib/wallet";
 
-const NAV_ITEMS = [
-  { href: "/", label: "Verify" },
-  { href: "/manufacturer", label: "Manufacturer" },
-  { href: "/admin", label: "Admin" },
-];
+const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
+  Admin: "border-purple-200 bg-purple-100 text-purple-800",
+  Manufacturer: "border-emerald-200 bg-emerald-100 text-emerald-800",
+  Distributor: "border-sky-200 bg-sky-100 text-sky-800",
+  Pharmacy: "border-teal-200 bg-teal-100 text-teal-800",
+  Public: "border-slate-200 bg-slate-100 text-slate-700",
+};
 
 export function Header() {
   const pathname = usePathname();
-  const isWalletRoute =
-    pathname.startsWith("/manufacturer") || pathname.startsWith("/admin");
+  const {
+    address,
+    role,
+    isAdmin,
+    isManufacturer,
+    isDistributor,
+    isPharmacy,
+    loading,
+    walletInstalled,
+    isWrongNetwork,
+    connecting,
+    switching,
+    error,
+    connect,
+    switchToFuji,
+  } = useRole();
 
-  const [walletInstalled, setWalletInstalled] = useState<boolean | null>(null);
-  const [account, setAccount] = useState<string | null>(null);
-  const [chainId, setChainId] = useState<number | null>(null);
-  const [connecting, setConnecting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const navItems = [
+    { href: "/", label: "Verify", visible: true },
+    { href: "/dashboard", label: "Dashboard", visible: true },
+    { href: "/manufacturer", label: "Manufacturer", visible: isManufacturer },
+    { href: "/distributor", label: "Distributor", visible: isDistributor },
+    { href: "/pharmacy", label: "Pharmacy", visible: isPharmacy },
+    { href: "/admin", label: "Admin", visible: isAdmin },
+  ].filter((item) => item.visible);
 
-  useEffect(() => {
-    if (!isWalletRoute) {
-      setError(null);
-      return;
-    }
-
-    const installed = hasInjectedWallet();
-    setWalletInstalled(installed);
-    if (!installed) return;
-
-    Promise.all([getAuthorizedAccount(), getCurrentChainId()])
-      .then(([addr, currentChain]) => {
-        setAccount(addr);
-        setChainId(currentChain);
-      })
-      .catch(() => {});
-
-    const ethereum = window.ethereum;
-    if (!ethereum?.on) return;
-
-    const handleAccountsChanged = (accounts: unknown) => {
-      const list = Array.isArray(accounts) ? (accounts as string[]) : [];
-      setAccount(list.length > 0 ? list[0] : null);
-      setError(null);
-    };
-
-    const handleChainChanged = (rawChainId: unknown) => {
-      setChainId(parseChainId(rawChainId));
-      setError(null);
-    };
-
-    ethereum.on("accountsChanged", handleAccountsChanged);
-    ethereum.on("chainChanged", handleChainChanged);
-    return () => {
-      ethereum.removeListener?.("accountsChanged", handleAccountsChanged);
-      ethereum.removeListener?.("chainChanged", handleChainChanged);
-    };
-  }, [isWalletRoute]);
-
-  const isWrongNetwork =
-    Boolean(account) && chainId !== null && chainId !== FUJI_CHAIN_ID;
-
-  async function handleConnect() {
-    setError(null);
-    setConnecting(true);
-    try {
-      const conn = await connectWallet();
-      setAccount(conn.address);
-      setChainId(conn.chainId);
-    } catch (err) {
-      setError(decodeContractError(err));
-    } finally {
-      setConnecting(false);
-    }
-  }
-
-  async function handleSwitchToFuji() {
-    setError(null);
-    setConnecting(true);
-    try {
-      const targetChain = await switchToFujiNetwork();
-      setChainId(targetChain);
-    } catch (err) {
-      setError(decodeContractError(err));
-    } finally {
-      setConnecting(false);
-    }
-  }
+  const roleBadgeLabel = loading
+    ? "Checking..."
+    : role === "Public"
+      ? "No role"
+      : role;
 
   return (
     <header className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-4 sm:gap-6">
           <Link href="/" className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-sm font-bold text-white">
               PT
@@ -119,8 +65,8 @@ export function Header() {
             </div>
           </Link>
 
-          <nav className="flex items-center gap-1" aria-label="Primary">
-            {NAV_ITEMS.map((item) => {
+          <nav className="flex flex-wrap items-center gap-1" aria-label="Primary">
+            {navItems.map((item) => {
               const active = pathname === item.href;
               return (
                 <Link
@@ -139,38 +85,44 @@ export function Header() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 sm:inline-block">
             Fuji · 43113
           </span>
-          {isWalletRoute && (
-            <>
-              {isWrongNetwork && (
-                <button
-                  type="button"
-                  onClick={handleSwitchToFuji}
-                  disabled={connecting}
-                  className="rounded-lg border border-amber-300 bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200 disabled:opacity-60"
-                >
-                  Switch to Fuji
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleConnect}
-                disabled={connecting || walletInstalled === false}
-                className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
-              >
-                {walletInstalled === false
-                  ? "No Wallet"
-                  : connecting
-                    ? "Connecting..."
-                    : account
-                      ? shortenAddress(account)
-                      : "Connect Wallet"}
-              </button>
-            </>
+
+          {isWrongNetwork && (
+            <button
+              type="button"
+              onClick={() => void switchToFuji()}
+              disabled={switching}
+              className="rounded-lg border border-amber-300 bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200 disabled:opacity-60"
+            >
+              {switching ? "Switching..." : "Switch to Fuji"}
+            </button>
           )}
+
+          {address && (
+            <span
+              className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${ROLE_BADGE_CLASSES[role]}`}
+            >
+              {roleBadgeLabel}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void connect()}
+            disabled={connecting || walletInstalled === false}
+            className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {walletInstalled === false
+              ? "No Wallet"
+              : connecting
+                ? "Connecting..."
+                : address
+                  ? shortenAddress(address)
+                  : "Connect Wallet"}
+          </button>
         </div>
       </div>
 
