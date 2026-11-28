@@ -1,4 +1,4 @@
-// scripts/seed-demo.js — idempotently seed 4 demo medicines + 1 unknown ID on Fuji
+// scripts/seed-demo.js — idempotently seed 4 demo medicines (+ custody update) and 1 unknown ID on Fuji
 const { ethers } = require("hardhat");
 const fs = require("fs");
 const path = require("path");
@@ -6,6 +6,23 @@ const path = require("path");
 const RegistryStatus = { Registered: 0, Revoked: 1 };
 const RiskStatus = { None: 0, Flagged: 1, Cleared: 2 };
 const RecallStatus = { None: 0, Recalled: 1, UnderInvestigation: 2 };
+const CustodyStatus = {
+  Manufactured: 0,
+  InWarehouse: 1,
+  InTransit: 2,
+  AtPharmacy: 3,
+  Dispensed: 4,
+  FlaggedDiverted: 5,
+};
+
+const CUSTODY_LABELS = [
+  "Manufactured",
+  "InWarehouse",
+  "InTransit",
+  "AtPharmacy",
+  "Dispensed",
+  "FlaggedDiverted",
+];
 
 const DEMO_PRODUCTS = [
   {
@@ -15,7 +32,15 @@ const DEMO_PRODUCTS = [
     batch: "BATCH-PK-2026-A1",
     expiry: "2028-06-30",
     expectedStatus: "Registered",
-    targetAction: null,
+    statusAction: null,
+    // Demonstrate Manufacturer moving Manufactured -> InWarehouse (relatedRequestId = 0)
+    custodyAction: {
+      targetStage: CustodyStatus.InWarehouse,
+      label: "InWarehouse (by Manufacturer)",
+      needsUpdate: (p) => Number(p.custodyStatus) === CustodyStatus.Manufactured,
+      send: (asMfg, _asAdmin, id) =>
+        asMfg.updateCustodyStatus(id, CustodyStatus.InWarehouse, 0),
+    },
   },
   {
     productId: "DEMO-AUGM-625-002",
@@ -24,11 +49,12 @@ const DEMO_PRODUCTS = [
     batch: "BATCH-PK-2026-B2",
     expiry: "2027-11-15",
     expectedStatus: "Flagged",
-    targetAction: {
+    statusAction: {
       label: "Flagged (RiskStatus.Flagged)",
       needsUpdate: (p) => Number(p.riskStatus) !== RiskStatus.Flagged,
-      send: (c, id) => c.updateRiskStatus(id, RiskStatus.Flagged),
+      send: (c, id) => c.updateRiskStatus(id, RiskStatus.Flagged, 0),
     },
+    custodyAction: null,
   },
   {
     productId: "DEMO-PANADOL-500-003",
@@ -37,11 +63,12 @@ const DEMO_PRODUCTS = [
     batch: "BATCH-PK-2026-C3",
     expiry: "2027-08-20",
     expectedStatus: "Recalled",
-    targetAction: {
+    statusAction: {
       label: "Recalled (RecallStatus.Recalled)",
       needsUpdate: (p) => Number(p.recallStatus) !== RecallStatus.Recalled,
-      send: (c, id) => c.updateRecallStatus(id, RecallStatus.Recalled),
+      send: (c, id) => c.updateRecallStatus(id, RecallStatus.Recalled, 0),
     },
+    custodyAction: null,
   },
   {
     productId: "DEMO-CEFT-1G-004",
@@ -50,11 +77,12 @@ const DEMO_PRODUCTS = [
     batch: "BATCH-PK-2026-D4",
     expiry: "2027-03-10",
     expectedStatus: "Revoked",
-    targetAction: {
+    statusAction: {
       label: "Revoked (RegistryStatus.Revoked)",
       needsUpdate: (p) => Number(p.registryStatus) !== RegistryStatus.Revoked,
-      send: (c, id) => c.updateRegistryStatus(id, RegistryStatus.Revoked),
+      send: (c, id) => c.updateRegistryStatus(id, RegistryStatus.Revoked, 0),
     },
+    custodyAction: null,
   },
 ];
 
@@ -122,16 +150,16 @@ async function main() {
     );
   }
 
-  const isApproved = await registryAsAdmin.isApprovedManufacturer(
-    manufacturer.address
-  );
-  if (!isApproved) {
+  const mfgRoles = await registryAsAdmin.getRoles(manufacturer.address);
+  if (!mfgRoles.isManufacturer) {
     throw new Error(
-      `Manufacturer ${manufacturer.address} is not approved on-chain. Run scripts/approve-manufacturer.js first.`
+      `Manufacturer ${manufacturer.address} is not approved on-chain. Run scripts/approve-roles.js first.`
     );
   }
 
   console.log("\nSeeding demo products...\n");
+
+  const summaryRows = [];
 
   for (const item of DEMO_PRODUCTS) {
     const [exists, existing] = await registryAsAdmin.getProduct(item.productId);
@@ -151,43 +179,69 @@ async function main() {
       console.log(`  [=] ${item.productId} already registered — skipping registration`);
     }
 
-    if (item.targetAction) {
-      if (item.targetAction.needsUpdate(currentProduct)) {
-        const statusTx = await item.targetAction.send(
+    if (item.statusAction) {
+      if (item.statusAction.needsUpdate(currentProduct)) {
+        const statusTx = await item.statusAction.send(
           registryAsAdmin,
           item.productId
         );
         console.log(
-          `  [~] Setting ${item.productId} -> ${item.targetAction.label} (tx: ${statusTx.hash})`
+          `  [~] Setting ${item.productId} -> ${item.statusAction.label} (tx: ${statusTx.hash})`
         );
         await statusTx.wait();
       } else {
         console.log(
-          `  [=] ${item.productId} already at ${item.targetAction.label} — skipping update`
+          `  [=] ${item.productId} already at ${item.statusAction.label} — skipping status update`
         );
       }
     }
+
+    if (item.custodyAction) {
+      if (item.custodyAction.needsUpdate(currentProduct)) {
+        const custodyTx = await item.custodyAction.send(
+          registryAsManufacturer,
+          registryAsAdmin,
+          item.productId
+        );
+        console.log(
+          `  [~] Moving ${item.productId} custody -> ${item.custodyAction.label} (tx: ${custodyTx.hash})`
+        );
+        await custodyTx.wait();
+      } else {
+        console.log(
+          `  [=] ${item.productId} custody already past Manufactured — skipping custody update`
+        );
+      }
+    }
+
+    const [, finalProduct] = await registryAsAdmin.getProduct(item.productId);
+    summaryRows.push({
+      "Product ID": item.productId,
+      "Expected Status": item.expectedStatus,
+      "Custody Stage":
+        CUSTODY_LABELS[Number(finalProduct.custodyStatus)] || "Unknown",
+    });
   }
 
   const baseUrl = (
     process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000"
   ).replace(/\/+$/, "");
 
-  const summaryRows = [
-    ...DEMO_PRODUCTS.map((item) => ({
-      "Product ID": item.productId,
-      "Expected Status": item.expectedStatus,
-      "Verify URL": `${baseUrl}/?id=${encodeURIComponent(item.productId)}`,
+  const printableSummary = [
+    ...summaryRows.map((row) => ({
+      ...row,
+      "Verify URL": `${baseUrl}/?id=${encodeURIComponent(row["Product ID"])}`,
     })),
     {
       "Product ID": UNREGISTERED_DEMO_ID,
       "Expected Status": "Not found",
+      "Custody Stage": "N/A",
       "Verify URL": `${baseUrl}/?id=${encodeURIComponent(UNREGISTERED_DEMO_ID)}`,
     },
   ];
 
   console.log("\n✅ Demo seed complete. Summary:\n");
-  console.table(summaryRows);
+  console.table(printableSummary);
 }
 
 main().catch((err) => {
