@@ -1,4 +1,4 @@
-# ProofTag Medicine
+  # ProofTag Medicine
 
 A shared on-chain product-identity, custody-tracking, and request-escalation registry for pharmaceutical packs on Avalanche Fuji C-Chain.
 
@@ -8,7 +8,7 @@ A shared on-chain product-identity, custody-tracking, and request-escalation reg
 ![Tests](https://img.shields.io/badge/Hardhat_Tests-42_passing-2ea44f)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-[Live Demo]({{LIVE_URL}}) | [Demo Video]({{VIDEO_URL}}) | [Contract on Explorer](https://explorer-test.avax.network/c-chain/address/0x717D47d6975D2c6c016810A13eb672a4BEb346af) | [Documentation](#documentation-index)
+[Live Demo](https://prooftag-medicine.vercel.app/) | [Demo Video](https://drive.google.com/drive/folders/12nLu_g2qLP4QVmadIG54uYi3kGM0qQp0?usp=drive_link) | [Contract on Explorer](https://explorer-test.avax.network/c-chain/address/0x717D47d6975D2c6c016810A13eb672a4BEb346af) | [Documentation](#documentation-index)
 
 ---
 
@@ -242,7 +242,7 @@ Full details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ### 1. Clone and Install Dependencies
 
 ```bash
-git clone {{REPO_URL}}
+git clone https://github.com/husnain-official/prooftag-medicine.git
 cd prooftag-medicine
 npm install
 cd frontend
