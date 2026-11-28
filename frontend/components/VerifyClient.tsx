@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { QrScannerBox } from "@/components/QrScannerBox";
 import { PRODUCT_REGISTRY_ADDRESS } from "@/lib/contract";
@@ -564,6 +565,18 @@ export function VerifyClient() {
                   {formatRegistryTimestamp(lookup.product.registeredAt)}
                 </p>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <p className="text-xs text-slate-500">
+                Suspect diversion, tampering, or a counterfeit pack?
+              </p>
+              <Link
+                href={`/requests/new?id=${encodeURIComponent(lookup.product.productId)}&type=DiversionReport`}
+                className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100"
+              >
+                Report a problem with this product →
+              </Link>
             </div>
           </div>
         </section>

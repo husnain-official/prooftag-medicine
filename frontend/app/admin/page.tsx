@@ -2,6 +2,16 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { getAddress, isAddress, ZeroAddress } from "ethers";
+import {
+  AdminRequestsInbox,
+  AppliedProductChangeInfo,
+  RoleMutationResult,
+} from "@/components/AdminRequestsInbox";
+import {
+  ActionTxState,
+  executeTrackedTx,
+  TxFeedbackBanner,
+} from "@/components/TxFeedbackBanner";
 import { WalletGuardBanner } from "@/components/WalletGuardBanner";
 import {
   CUSTODY_STATUS_LABELS,
@@ -28,6 +38,13 @@ import {
   RoleChangeEvent,
   WalletRoles,
 } from "@/lib/registry";
+import {
+  decodeRequestMetadataURI,
+  notifyRequestsUpdated,
+  REQUEST_TYPE_LABELS,
+  RequestRecord,
+  RequestStatus,
+} from "@/lib/requests";
 import { useFujiWallet } from "@/lib/useFujiWallet";
 import { FUJI_EXPLORER_URL, shortenAddress } from "@/lib/wallet";
 
@@ -69,27 +86,22 @@ type LookupState =
     }
   | { status: "error"; queryId: string; message: string };
 
-type ActionTxState =
-  | { status: "idle" }
-  | { status: "signing"; actionLabel: string }
-  | { status: "mining"; actionLabel: string; txHash: string }
-  | {
-      status: "confirmed";
-      actionLabel: string;
-      txHash: string;
-      blockNumber?: number;
-    }
-  | {
-      status: "error";
-      actionLabel: string;
-      message: string;
-      txHash?: string;
-    };
-
 export default function AdminPage() {
   const [contractAdmin, setContractAdmin] = useState<string | null>(null);
   const [checkingAdmin, setCheckingAdmin] = useState(true);
   const [adminReadError, setAdminReadError] = useState<string | null>(null);
+
+  // Requests inbox linkage state
+  const inboxSectionRef = useRef<HTMLDivElement | null>(null);
+  const productSectionRef = useRef<HTMLElement | null>(null);
+  const [linkedRequest, setLinkedRequest] = useState<RequestRecord | null>(null);
+  const [appliedProductChanges, setAppliedProductChanges] = useState<
+    Record<number, AppliedProductChangeInfo>
+  >({});
+  const [inboxRefreshSignal, setInboxRefreshSignal] = useState(0);
+  const [linkedExecTx, setLinkedExecTx] = useState<ActionTxState>({
+    status: "idle",
+  });
 
   // Product lookup + status management state
   const [productIdInput, setProductIdInput] = useState("");
@@ -121,6 +133,7 @@ export default function AdminPage() {
   const handleAccountChange = useCallback(() => {
     setStatusTx({ status: "idle" });
     setRoleTx({ status: "idle" });
+    setLinkedExecTx({ status: "idle" });
   }, []);
 
   const {
@@ -215,48 +228,98 @@ export default function AdminPage() {
     void fetchAndSetProduct(productIdInput);
   }
 
+  function handleApplyProductRequest(req: RequestRecord) {
+    setLinkedRequest(req);
+    setProductIdInput(req.productId);
+    setStatusTx({ status: "idle" });
+    setLinkedExecTx({ status: "idle" });
+    void fetchAndSetProduct(req.productId);
+    productSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }
+
+  async function handleMarkLinkedRequestExecuted() {
+    if (!isAdmin || !linkedRequest || linkedRequest.status !== RequestStatus.Approved) {
+      return;
+    }
+
+    const req = linkedRequest;
+    const result = await executeTrackedTx(
+      `Mark Request #${req.id} Executed`,
+      setLinkedExecTx,
+      async () => {
+        const { contract } = await getWriteContract();
+        return contract.setRequestStatus(
+          req.id,
+          RequestStatus.Executed,
+          req.decisionNoteURI
+        );
+      }
+    );
+
+    if (result.ok) {
+      setLinkedRequest((prev) =>
+        prev && prev.id === req.id
+          ? { ...prev, status: RequestStatus.Executed }
+          : prev
+      );
+      setInboxRefreshSignal((n) => n + 1);
+      notifyRequestsUpdated();
+    }
+  }
+
+  function isRequestForProduct(
+    req: RequestRecord | null,
+    productId: string
+  ): req is RequestRecord {
+    return (
+      Boolean(req) &&
+      req!.productId.trim().toLowerCase() === productId.trim().toLowerCase()
+    );
+  }
+
   async function runStatusAction(
     actionLabel: string,
     callFn: (
       contract: Awaited<ReturnType<typeof getWriteContract>>["contract"],
-      id: string
+      id: string,
+      relatedRequestId: number
     ) => Promise<{ hash: string; wait: () => Promise<{ hash?: string; blockNumber?: number } | null> }>
   ) {
     if (!isAdmin || lookup.status !== "found") return;
     const targetId = lookup.product.productId;
-    let submittedHash: string | undefined;
+    const matchingRequest = isRequestForProduct(linkedRequest, targetId)
+      ? linkedRequest
+      : null;
+    const relatedRequestId = matchingRequest ? matchingRequest.id : 0;
 
-    try {
-      setStatusTx({ status: "signing", actionLabel });
+    const result = await executeTrackedTx(actionLabel, setStatusTx, async () => {
       const { contract } = await getWriteContract();
-      const tx = await callFn(contract, targetId);
-      submittedHash = tx.hash;
+      return callFn(contract, targetId, relatedRequestId);
+    });
 
-      setStatusTx({ status: "mining", actionLabel, txHash: tx.hash });
-      const receipt = await tx.wait();
-
-      setStatusTx({
-        status: "confirmed",
-        actionLabel,
-        txHash: receipt?.hash || tx.hash,
-        blockNumber: receipt?.blockNumber,
-      });
-
+    if (result.ok && result.txHash) {
+      if (matchingRequest) {
+        setAppliedProductChanges((prev) => ({
+          ...prev,
+          [matchingRequest.id]: {
+            txHash: result.txHash!,
+            actionLabel,
+            blockNumber: result.blockNumber,
+          },
+        }));
+        setLinkedExecTx({ status: "idle" });
+      }
       await fetchAndSetProduct(targetId);
-    } catch (err) {
-      setStatusTx({
-        status: "error",
-        actionLabel,
-        message: decodeContractError(err),
-        txHash: submittedHash,
-      });
     }
   }
 
   // ── Role Management (Manufacturer, Distributor, Pharmacy) ────────────────
 
-  function parseValidatedRoleAddress(): string | null {
-    const trimmed = roleAddressInput.trim();
+  function parseValidatedRoleAddress(input = roleAddressInput): string | null {
+    const trimmed = input.trim();
     if (!trimmed || !isAddress(trimmed)) {
       return null;
     }
@@ -298,55 +361,46 @@ export default function AdminPage() {
 
   async function handleRoleMutation(
     roleConfig: (typeof MANAGED_ROLES)[number],
-    mode: "approve" | "remove"
-  ) {
-    if (!isAdmin) return;
+    mode: "approve" | "remove",
+    overrideAddress?: string
+  ): Promise<RoleMutationResult> {
+    if (!isAdmin) {
+      return { ok: false, error: "Admin wallet not connected on Fuji." };
+    }
     const actionLabel =
       mode === "approve"
         ? `Approve ${roleConfig.role}`
         : `Remove ${roleConfig.role}`;
 
-    const addr = parseValidatedRoleAddress();
+    const addr = parseValidatedRoleAddress(overrideAddress ?? roleAddressInput);
     if (!addr) {
-      setRoleTx({
-        status: "error",
-        actionLabel,
-        message: "Enter a valid non-zero EVM wallet address (0x...).",
-      });
-      return;
+      const message = "Enter a valid non-zero EVM wallet address (0x...).";
+      setRoleTx({ status: "error", actionLabel, message });
+      return { ok: false, error: message };
     }
 
-    let submittedHash: string | undefined;
+    if (overrideAddress) {
+      setRoleAddressInput(addr);
+    }
 
-    try {
-      setRoleTx({ status: "signing", actionLabel });
+    const result = await executeTrackedTx(actionLabel, setRoleTx, async () => {
       const { contract } = await getWriteContract();
       const fnName =
         mode === "approve" ? roleConfig.approveFn : roleConfig.removeFn;
-      const tx = await contract[fnName](addr);
-      submittedHash = tx.hash;
+      return contract[fnName](addr);
+    });
 
-      setRoleTx({ status: "mining", actionLabel, txHash: tx.hash });
-      const receipt = await tx.wait();
-
-      setRoleTx({
-        status: "confirmed",
-        actionLabel,
-        txHash: receipt?.hash || tx.hash,
-        blockNumber: receipt?.blockNumber,
-      });
-
-      const updatedRoles = await fetchWalletRoles(addr);
-      setCheckedRoles({ address: addr, roles: updatedRoles });
+    if (result.ok) {
+      try {
+        const updatedRoles = await fetchWalletRoles(addr);
+        setCheckedRoles({ address: addr, roles: updatedRoles });
+      } catch {
+        // Ignore secondary role-check failure after confirmed tx.
+      }
       void loadRecentRoleEvents();
-    } catch (err) {
-      setRoleTx({
-        status: "error",
-        actionLabel,
-        message: decodeContractError(err),
-        txHash: submittedHash,
-      });
     }
+
+    return result;
   }
 
   const foundProduct = lookup.status === "found" ? lookup.product : null;
@@ -464,8 +518,26 @@ export default function AdminPage() {
         )}
       </section>
 
+      {/* Requests Inbox */}
+      <div ref={inboxSectionRef}>
+        <AdminRequestsInbox
+          isAdmin={isAdmin}
+          linkedRequestId={linkedRequest?.id ?? null}
+          appliedProductChanges={appliedProductChanges}
+          onApplyProductRequest={handleApplyProductRequest}
+          onApproveManufacturer={(creatorAddress) =>
+            handleRoleMutation(MANAGED_ROLES[0], "approve", creatorAddress)
+          }
+          isRoleBusy={isRoleBusy}
+          refreshSignal={inboxRefreshSignal}
+        />
+      </div>
+
       {/* Product Lookup & Status Updates */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <section
+        ref={productSectionRef}
+        className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+      >
         <h2 className="text-lg font-semibold text-slate-900">
           Product Status Management
         </h2>
@@ -473,6 +545,43 @@ export default function AdminPage() {
           Look up a registered Product ID to Flag, Clear, Mark Recalled, Mark
           Under Investigation, or Revoke it on-chain.
         </p>
+
+        {linkedRequest && (
+          <div className="mt-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-xs text-emerald-950">
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Applying Request #{linkedRequest.id} (
+                {REQUEST_TYPE_LABELS[linkedRequest.requestType]}) —{" "}
+                <span className="font-mono">{linkedRequest.productId}</span>
+              </p>
+              {(() => {
+                const decoded = decodeRequestMetadataURI(linkedRequest.metadataURI);
+                if (!decoded.ok) return null;
+                return (
+                  <p className="text-emerald-900">
+                    {decoded.data.requestedChange || decoded.data.title}
+                  </p>
+                );
+              })()}
+              <p className="text-emerald-800">
+                {foundProduct &&
+                isRequestForProduct(linkedRequest, foundProduct.productId)
+                  ? `Updates below will pass relatedRequestId = ${linkedRequest.id} instead of 0.`
+                  : `Look up ${linkedRequest.productId} to pass relatedRequestId = ${linkedRequest.id} on updates.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLinkedRequest(null);
+                setLinkedExecTx({ status: "idle" });
+              }}
+              className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
+            >
+              Unlink request
+            </button>
+          </div>
+        )}
 
         <fieldset disabled={!isAdmin} className="mt-4 space-y-5 disabled:opacity-60">
           <form onSubmit={handleLookupSubmit} className="flex flex-col gap-2.5 sm:flex-row">
@@ -632,8 +741,8 @@ export default function AdminPage() {
                       foundProduct.riskStatus === RiskStatus.Flagged
                     }
                     onClick={() =>
-                      void runStatusAction("Flag", (c, id) =>
-                        c.updateRiskStatus(id, RiskStatus.Flagged, 0)
+                      void runStatusAction("Flag", (c, id, reqId) =>
+                        c.updateRiskStatus(id, RiskStatus.Flagged, reqId)
                       )
                     }
                     className="rounded-lg border border-amber-300 bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -650,8 +759,8 @@ export default function AdminPage() {
                       foundProduct.riskStatus !== RiskStatus.Flagged
                     }
                     onClick={() =>
-                      void runStatusAction("Clear flag", (c, id) =>
-                        c.updateRiskStatus(id, RiskStatus.Cleared, 0)
+                      void runStatusAction("Clear flag", (c, id, reqId) =>
+                        c.updateRiskStatus(id, RiskStatus.Cleared, reqId)
                       )
                     }
                     className="rounded-lg border border-emerald-300 bg-emerald-100 px-3.5 py-2 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -668,8 +777,8 @@ export default function AdminPage() {
                       foundProduct.recallStatus === RecallStatus.Recalled
                     }
                     onClick={() =>
-                      void runStatusAction("Mark Recalled", (c, id) =>
-                        c.updateRecallStatus(id, RecallStatus.Recalled, 0)
+                      void runStatusAction("Mark Recalled", (c, id, reqId) =>
+                        c.updateRecallStatus(id, RecallStatus.Recalled, reqId)
                       )
                     }
                     className="rounded-lg border border-red-300 bg-red-100 px-3.5 py-2 text-xs font-semibold text-red-900 transition-colors hover:bg-red-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -689,11 +798,11 @@ export default function AdminPage() {
                     onClick={() =>
                       void runStatusAction(
                         "Mark Under Investigation",
-                        (c, id) =>
+                        (c, id, reqId) =>
                           c.updateRecallStatus(
                             id,
                             RecallStatus.UnderInvestigation,
-                            0
+                            reqId
                           )
                       )
                     }
@@ -711,8 +820,10 @@ export default function AdminPage() {
                       foundProduct.recallStatus === RecallStatus.None
                     }
                     onClick={() =>
-                      void runStatusAction("Clear Recall Status", (c, id) =>
-                        c.updateRecallStatus(id, RecallStatus.None, 0)
+                      void runStatusAction(
+                        "Clear Recall Status",
+                        (c, id, reqId) =>
+                          c.updateRecallStatus(id, RecallStatus.None, reqId)
                       )
                     }
                     className="rounded-lg border border-emerald-300 bg-emerald-100 px-3.5 py-2 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-200 disabled:cursor-not-allowed disabled:opacity-45"
@@ -724,8 +835,8 @@ export default function AdminPage() {
                     type="button"
                     disabled={!isAdmin || isStatusBusy || isRevoked}
                     onClick={() =>
-                      void runStatusAction("Revoke", (c, id) =>
-                        c.updateRegistryStatus(id, RegistryStatus.Revoked, 0)
+                      void runStatusAction("Revoke", (c, id, reqId) =>
+                        c.updateRegistryStatus(id, RegistryStatus.Revoked, reqId)
                       )
                     }
                     className="rounded-lg bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-45"
@@ -754,8 +865,10 @@ export default function AdminPage() {
                         type="button"
                         disabled={!isAdmin || isStatusBusy}
                         onClick={() =>
-                          void runStatusAction(`Custody → ${label}`, (c, id) =>
-                            c.updateCustodyStatus(id, targetStage, 0)
+                          void runStatusAction(
+                            `Custody → ${label}`,
+                            (c, id, reqId) =>
+                              c.updateCustodyStatus(id, targetStage, reqId)
                           )
                         }
                         className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
@@ -774,8 +887,57 @@ export default function AdminPage() {
           )}
 
           {/* Status Transaction Feedback */}
-          <div ref={statusTxRef}>
+          <div ref={statusTxRef} className="space-y-3">
             <TxFeedbackBanner tx={statusTx} />
+
+            {linkedRequest &&
+              appliedProductChanges[linkedRequest.id] &&
+              (linkedRequest.status === RequestStatus.Approved ||
+                linkedExecTx.status !== "idle") && (
+                <div className="space-y-3 rounded-lg border border-purple-200 bg-purple-50 p-4 text-xs text-purple-950">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Product update confirmed with{" "}
+                      <code className="rounded bg-white px-1 py-0.5 font-mono">
+                        relatedRequestId = {linkedRequest.id}
+                      </code>
+                      .
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {linkedRequest.status === RequestStatus.Approved && (
+                        <button
+                          type="button"
+                          disabled={
+                            !isAdmin ||
+                            linkedExecTx.status === "signing" ||
+                            linkedExecTx.status === "mining"
+                          }
+                          onClick={() => void handleMarkLinkedRequestExecuted()}
+                          className="rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {linkedExecTx.status === "signing" ||
+                          linkedExecTx.status === "mining"
+                            ? "Marking Executed..."
+                            : "Mark request as Executed"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          inboxSectionRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          })
+                        }
+                        className="rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-xs font-medium text-purple-900 hover:bg-purple-100"
+                      >
+                        Back to Inbox ↑
+                      </button>
+                    </div>
+                  </div>
+                  <TxFeedbackBanner tx={linkedExecTx} />
+                </div>
+              )}
           </div>
         </fieldset>
       </section>
@@ -977,72 +1139,6 @@ export default function AdminPage() {
           )}
         </div>
       </section>
-    </div>
-  );
-}
-
-function TxFeedbackBanner({ tx }: { tx: ActionTxState }) {
-  if (tx.status === "idle") return null;
-
-  if (tx.status === "signing") {
-    return (
-      <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-        Waiting for wallet signature ({tx.actionLabel})...
-      </div>
-    );
-  }
-
-  if (tx.status === "mining") {
-    return (
-      <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-        <p className="font-medium">
-          {tx.actionLabel} submitted — waiting for Fuji confirmation...
-        </p>
-        <a
-          href={`${FUJI_EXPLORER_URL}/tx/${tx.txHash}`}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-1 inline-block break-all font-mono text-xs underline"
-        >
-          {tx.txHash}
-        </a>
-      </div>
-    );
-  }
-
-  if (tx.status === "confirmed") {
-    return (
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-        <p className="font-semibold">
-          {tx.actionLabel} confirmed on Avalanche Fuji
-          {tx.blockNumber !== undefined ? ` (Block #${tx.blockNumber})` : ""}
-        </p>
-        <a
-          href={`${FUJI_EXPLORER_URL}/tx/${tx.txHash}`}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-1.5 inline-block break-all font-mono text-xs font-medium text-emerald-800 underline hover:text-emerald-950"
-        >
-          View transaction on Fuji Explorer →
-        </a>
-      </div>
-    );
-  }
-
-  return (
-    <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
-      <p className="font-semibold">{tx.actionLabel} failed</p>
-      <p className="mt-1">{tx.message}</p>
-      {tx.txHash && (
-        <a
-          href={`${FUJI_EXPLORER_URL}/tx/${tx.txHash}`}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-1.5 inline-block break-all font-mono text-xs underline"
-        >
-          View failed tx on Fuji Explorer →
-        </a>
-      )}
     </div>
   );
 }

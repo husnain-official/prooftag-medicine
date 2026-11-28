@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { fetchOpenRequestCount, REQUESTS_UPDATED_EVENT } from "@/lib/requests";
 import { useRole, UserRole } from "@/lib/useRole";
 import { shortenAddress } from "@/lib/wallet";
 
@@ -35,6 +37,7 @@ export function Header() {
   const navItems = [
     { href: "/", label: "Verify", visible: true },
     { href: "/dashboard", label: "Dashboard", visible: true },
+    { href: "/requests", label: "Requests", visible: Boolean(address) },
     { href: "/manufacturer", label: "Manufacturer", visible: isManufacturer },
     { href: "/distributor", label: "Distributor", visible: isDistributor },
     { href: "/pharmacy", label: "Pharmacy", visible: isPharmacy },
@@ -46,6 +49,37 @@ export function Header() {
     : role === "Public"
       ? "No role"
       : role;
+
+  const [openRequestCount, setOpenRequestCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setOpenRequestCount(null);
+      return;
+    }
+
+    let cancelled = false;
+    async function refreshOpenCount() {
+      try {
+        const count = await fetchOpenRequestCount();
+        if (!cancelled) {
+          setOpenRequestCount(count);
+        }
+      } catch {
+        // Keep last known count on transient RPC errors.
+      }
+    }
+
+    void refreshOpenCount();
+    const handleRequestsUpdated = () => {
+      void refreshOpenCount();
+    };
+    window.addEventListener(REQUESTS_UPDATED_EVENT, handleRequestsUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(REQUESTS_UPDATED_EVENT, handleRequestsUpdated);
+    };
+  }, [isAdmin, pathname]);
 
   return (
     <header className="border-b border-slate-200 bg-white">
@@ -79,6 +113,18 @@ export function Header() {
                   }`}
                 >
                   {item.label}
+                  {item.href === "/admin" && openRequestCount !== null && (
+                    <span
+                      className={`ml-1.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+                        openRequestCount > 0
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-200 text-slate-700"
+                      }`}
+                      title={`${openRequestCount} Open request${openRequestCount === 1 ? "" : "s"}`}
+                    >
+                      {openRequestCount}
+                    </span>
+                  )}
                 </Link>
               );
             })}
