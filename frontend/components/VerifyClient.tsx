@@ -4,10 +4,12 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PRODUCT_REGISTRY_ADDRESS } from "@/lib/contract";
 import {
+  CustodyStatus,
   decodeContractError,
   DecodedProductMetadata,
   fetchProduct,
   formatRegistryTimestamp,
+  getCustodyStatusBadge,
   getOverallStatusBadge,
   getRecallStatusBadge,
   getRegistryStatusBadge,
@@ -418,7 +420,7 @@ export function VerifyClient() {
             pack as unverified.
           </div>
 
-          {/* Three Separate Status Dimensions (§5) */}
+          {/* Four Separate Status Dimensions */}
           <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
             <div className="flex items-center justify-between px-4 py-3 text-sm">
               <span className="font-medium text-slate-600">Registry</span>
@@ -440,6 +442,12 @@ export function VerifyClient() {
                 N/A
               </span>
             </div>
+            <div className="flex items-center justify-between px-4 py-3 text-sm">
+              <span className="font-medium text-slate-600">Custody</span>
+              <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                N/A
+              </span>
+            </div>
           </div>
         </section>
       )}
@@ -447,7 +455,7 @@ export function VerifyClient() {
       {/* Found Product State */}
       {lookup.status === "found" && overallBadge && (
         <section className="space-y-5">
-          {/* Prominent High-Contrast Warning Banner for Recalled / Revoked / Flagged */}
+          {/* Prominent High-Contrast Warning Banner for Recalled / Revoked / Flagged / Diverted */}
           {isSevereWarning && (
             <div
               role="alert"
@@ -462,6 +470,22 @@ export function VerifyClient() {
                 {lookup.product.recallStatus === RecallStatus.Recalled
                   ? "This product has been marked RECALLED on the registry. Do not dispense or consume; follow official recall guidance immediately."
                   : "This product registration has been REVOKED by the registry administrator. Do not treat this record as active."}
+              </p>
+            </div>
+          )}
+
+          {lookup.product.custodyStatus === CustodyStatus.FlaggedDiverted && (
+            <div
+              role="alert"
+              className="rounded-xl border-2 border-red-600 bg-red-600 p-5 text-white shadow-sm"
+            >
+              <p className="text-base font-bold uppercase tracking-wide">
+                WARNING: FLAGGED / DIVERTED SUPPLY STAGE
+              </p>
+              <p className="mt-1 text-sm text-red-50">
+                This product has been flagged as DIVERTED outside its authorized
+                supply chain. Do not dispense or purchase; report to the
+                manufacturer or regulator immediately.
               </p>
             </div>
           )}
@@ -502,7 +526,7 @@ export function VerifyClient() {
               </span>
             </div>
 
-            {/* Section 5: Three Separate Status Dimensions */}
+            {/* Four Separate Status Dimensions */}
             <div>
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 On-Chain Status Dimensions
@@ -522,6 +546,10 @@ export function VerifyClient() {
                       dimension: "Recall / Safety",
                       badge: getRecallStatusBadge(lookup.product.recallStatus),
                     },
+                    {
+                      dimension: "Custody",
+                      badge: getCustodyStatusBadge(lookup.product.custodyStatus),
+                    },
                   ] as const
                 ).map((row) => (
                   <div
@@ -538,6 +566,26 @@ export function VerifyClient() {
                     </span>
                   </div>
                 ))}
+              </div>
+
+              {/* Section 3.3 Declared Supply Stage Notice */}
+              <div
+                className={`mt-3 rounded-lg border p-3.5 text-xs leading-relaxed sm:text-sm ${
+                  lookup.product.custodyStatus === CustodyStatus.FlaggedDiverted
+                    ? "border-red-200 bg-red-50 text-red-900"
+                    : lookup.product.custodyStatus === CustodyStatus.InWarehouse ||
+                        lookup.product.custodyStatus === CustodyStatus.InTransit
+                      ? "border-amber-200 bg-amber-50 text-amber-950"
+                      : "border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                Current declared supply stage:{" "}
+                <strong className="font-semibold">
+                  {getCustodyStatusBadge(lookup.product.custodyStatus).label}
+                </strong>
+                . This is the stage last declared by an authorized party. If
+                this product is being offered for sale while still marked In
+                Warehouse or In Transit, treat it as a potential diversion risk.
               </div>
             </div>
 

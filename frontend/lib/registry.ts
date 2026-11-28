@@ -53,13 +53,14 @@ export const CUSTODY_STATUS_LABELS = [
   "In Transit",
   "At Pharmacy",
   "Dispensed",
-  "Flagged Diverted",
+  "Flagged/Diverted",
 ] as const;
 
 export type StatusLabel =
   | (typeof REGISTRY_STATUS_LABELS)[number]
   | (typeof RISK_STATUS_LABELS)[number]
   | (typeof RECALL_STATUS_LABELS)[number]
+  | "Flagged/Diverted"
   | "Not found";
 
 export type CustodyLabel = (typeof CUSTODY_STATUS_LABELS)[number];
@@ -71,12 +72,27 @@ const STATUS_BADGE_CLASSES: Record<StatusLabel, string> = {
   "Under Investigation": "border-amber-200 bg-amber-100 text-amber-800",
   Recalled: "border-red-200 bg-red-100 text-red-800",
   Revoked: "border-red-200 bg-red-100 text-red-800",
+  "Flagged/Diverted": "border-red-200 bg-red-100 text-red-800",
   None: "border-slate-200 bg-slate-100 text-slate-700",
   "Not found": "border-slate-300 bg-slate-100 text-slate-700",
 };
 
+const CUSTODY_BADGE_CLASSES: Record<CustodyLabel, string> = {
+  Manufactured: "border-slate-200 bg-slate-100 text-slate-800",
+  "In Warehouse": "border-sky-200 bg-sky-100 text-sky-800",
+  "In Transit": "border-indigo-200 bg-indigo-100 text-indigo-800",
+  "At Pharmacy": "border-teal-200 bg-teal-100 text-teal-800",
+  Dispensed: "border-emerald-200 bg-emerald-100 text-emerald-800",
+  "Flagged/Diverted": "border-red-200 bg-red-100 text-red-800",
+};
+
 export interface StatusBadge {
   label: StatusLabel;
+  className: string;
+}
+
+export interface CustodyBadge {
+  label: CustodyLabel;
   className: string;
 }
 
@@ -103,6 +119,14 @@ export function getRecallStatusBadge(status: RecallStatus): StatusBadge {
   return getStatusBadge(label);
 }
 
+export function getCustodyStatusBadge(status: CustodyStatus): CustodyBadge {
+  const label = CUSTODY_STATUS_LABELS[status] ?? "Manufactured";
+  return {
+    label,
+    className: CUSTODY_BADGE_CLASSES[label],
+  };
+}
+
 /** Computes the primary summary badge for a verification lookup result. */
 export function getOverallStatusBadge(
   exists: boolean,
@@ -116,6 +140,9 @@ export function getOverallStatusBadge(
   }
   if (product.registryStatus === RegistryStatus.Revoked) {
     return getStatusBadge("Revoked");
+  }
+  if (product.custodyStatus === CustodyStatus.FlaggedDiverted) {
+    return getStatusBadge("Flagged/Diverted");
   }
   if (product.recallStatus === RecallStatus.UnderInvestigation) {
     return getStatusBadge("Under Investigation");
@@ -358,6 +385,9 @@ interface EthersErrorLike {
   reason?: string;
   shortMessage?: string;
   message?: string;
+  revert?: {
+    name?: string;
+  };
   info?: {
     error?: {
       code?: number;
@@ -398,6 +428,7 @@ export function decodeContractError(err: unknown): string {
   }
 
   const rawText = [
+    e.revert?.name,
     e.reason,
     e.shortMessage,
     e.info?.error?.message,

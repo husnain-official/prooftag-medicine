@@ -4,11 +4,14 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { getAddress, isAddress } from "ethers";
 import { WalletGuardBanner } from "@/components/WalletGuardBanner";
 import {
+  CUSTODY_STATUS_LABELS,
+  CustodyStatus,
   decodeContractError,
   DecodedProductMetadata,
   fetchProduct,
   formatRegistryTimestamp,
   getContractAdmin,
+  getCustodyStatusBadge,
   getOverallStatusBadge,
   getRecallStatusBadge,
   getRegistryStatusBadge,
@@ -491,7 +494,7 @@ export default function AdminPage() {
                 </span>
               </div>
 
-              {/* Three Separate Status Dimensions */}
+              {/* Four Separate Status Dimensions */}
               <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
                 {(
                   [
@@ -506,6 +509,10 @@ export default function AdminPage() {
                     {
                       dimension: "Recall / Safety",
                       badge: getRecallStatusBadge(foundProduct.recallStatus),
+                    },
+                    {
+                      dimension: "Custody",
+                      badge: getCustodyStatusBadge(foundProduct.custodyStatus),
                     },
                   ] as const
                 ).map((row) => (
@@ -668,6 +675,42 @@ export default function AdminPage() {
                   >
                     Revoke
                   </button>
+                </div>
+              </div>
+
+              {/* Custody Stage Controls (Admin can set any stage except current) */}
+              <div className="space-y-2 border-t border-slate-200 pt-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Update Custody Stage
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {CUSTODY_STATUS_LABELS.map((label, idx) => {
+                    const targetStage = idx as CustodyStatus;
+                    if (targetStage === foundProduct.custodyStatus) {
+                      return null;
+                    }
+                    const isDivertedOption =
+                      targetStage === CustodyStatus.FlaggedDiverted;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        disabled={!isAdmin || isStatusBusy}
+                        onClick={() =>
+                          void runStatusAction(`Custody → ${label}`, (c, id) =>
+                            c.updateCustodyStatus(id, targetStage, 0)
+                          )
+                        }
+                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                          isDivertedOption
+                            ? "bg-red-600 text-white hover:bg-red-700"
+                            : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                        }`}
+                      >
+                        {isDivertedOption ? "Flag as Diverted" : label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
