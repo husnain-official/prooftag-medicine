@@ -53,7 +53,7 @@ Any visitor can verify a pack immediately without installing a wallet or holding
 
 ## Try It in 30 Seconds (No Wallet Needed)
 
-Open [{{LIVE_URL}}]({{LIVE_URL}}) or click any seeded Product ID below to inspect the live Avalanche Fuji contract directly without connecting MetaMask:
+Open [LIVE_URL](https://prooftag-medicine.vercel.app/) or click any seeded Product ID below to inspect the live Avalanche Fuji contract directly without connecting MetaMask:
 
 | Product ID | Drug | Strength | Batch | Demonstrated State | Direct Link |
 |---|---|---|---|---|---|
