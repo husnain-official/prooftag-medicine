@@ -57,14 +57,14 @@ Open [{{LIVE_URL}}]({{LIVE_URL}}) or click any seeded Product ID below to inspec
 
 | Product ID | Drug | Strength | Batch | Demonstrated State | Direct Link |
 |---|---|---|---|---|---|
-| `DEMO-AMOX-500-001` | Amoxicillin | `500mg` | `BATCH-PK-2026-A1` | Registry `Registered`, Custody `In Warehouse` (mutates to `Flagged/Diverted` if the full demo has been run) | [Verify]({{LIVE_URL}}/?id=DEMO-AMOX-500-001) |
-| `DEMO-AUGM-625-002` | Co-Amoxiclav | `625mg` | `BATCH-PK-2026-B2` | Risk `Flagged` (amber review warning) | [Verify]({{LIVE_URL}}/?id=DEMO-AUGM-625-002) |
-| `DEMO-PANADOL-500-003` | Paracetamol | `500mg` | `BATCH-PK-2026-C3` | Recall `Recalled` (red recall warning banner) | [Verify]({{LIVE_URL}}/?id=DEMO-PANADOL-500-003) |
-| `DEMO-CEFT-1G-004` | Ceftriaxone | `1g` | `BATCH-PK-2026-D4` | Registry `Revoked` (red revocation banner) | [Verify]({{LIVE_URL}}/?id=DEMO-CEFT-1G-004) |
-| `DEMO-UNREGISTERED-999` | — | — | — | `Not found` (unregistered ID) | [Verify]({{LIVE_URL}}/?id=DEMO-UNREGISTERED-999) |
+| `DEMO-AMOX-500-001` | Amoxicillin | `500mg` | `BATCH-PK-2026-A1` | Registry `Registered`, Custody `In Warehouse` (mutates to `Flagged/Diverted` if the full demo has been run) | [Verify](https://prooftag-medicine.vercel.app/?id=DEMO-AMOX-500-001) |
+| `DEMO-AUGM-625-002` | Co-Amoxiclav | `625mg` | `BATCH-PK-2026-B2` | Risk `Flagged` (amber review warning) | [Verify](https://prooftag-medicine.vercel.app/?id=DEMO-AUGM-625-002) |
+| `DEMO-PANADOL-500-003` | Paracetamol | `500mg` | `BATCH-PK-2026-C3` | Recall `Recalled` (red recall warning banner) | [Verify](https://prooftag-medicine.vercel.app/?id=DEMO-PANADOL-500-003) |
+| `DEMO-CEFT-1G-004` | Ceftriaxone | `1g` | `BATCH-PK-2026-D4` | Registry `Revoked` (red revocation banner) | [Verify](https://prooftag-medicine.vercel.app/?id=DEMO-CEFT-1G-004) |
+| `DEMO-UNREGISTERED-999` | — | — | — | `Not found` (unregistered ID) | [Verify](https://prooftag-medicine.vercel.app/?id=DEMO-UNREGISTERED-999) |
 
 > [!NOTE]
-> Write portals (`/manufacturer`, `/distributor`, `/pharmacy`, `/admin`) require a browser wallet (MetaMask or Avalanche Core) connected to Avalanche Fuji with an approved role. Submitting `/requests/new` requires any wallet with Fuji AVAX for gas. See [Demo Video]({{VIDEO_URL}}) and [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for full multi-wallet walkthroughs.
+> Write portals (`/manufacturer`, `/distributor`, `/pharmacy`, `/admin`) require a browser wallet (MetaMask or Avalanche Core) connected to Avalanche Fuji with an approved role. Submitting `/requests/new` requires any wallet with Fuji AVAX for gas. See [Demo Video](https://drive.google.com/drive/folders/12nLu_g2qLP4QVmadIG54uYi3kGM0qQp0?usp=drive_link) and [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for full multi-wallet walkthroughs.
 
 ## Honest Positioning
 
